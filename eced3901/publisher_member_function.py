@@ -29,7 +29,7 @@ class MinimalPublisher(Node):
 
     def timer_callback(self):
         msg = String()
-        msg.data = 'Hello, I am so positive right now :): %d' % self.i
+        msg.data = 'Hello, I am so so so so positive right now :): %d' % self.i
         self.publisher_.publish(msg)
         self.get_logger().info('Publishing: "%s"' % msg.data)
         self.i += 1
