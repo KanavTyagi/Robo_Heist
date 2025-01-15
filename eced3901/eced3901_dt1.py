@@ -14,6 +14,12 @@
 
 import rclpy
 from rclpy.node import Node
+import time 
+
+loop_1_flag = 1
+loop_2_flag = 0
+loop_3_flag = 0
+loop_4_flag = 0
 
 from std_msgs.msg import String
 from nav_msgs.msg import Odometry
@@ -228,8 +234,8 @@ class NavigateSquare(Node):
         # This has two fields:
         # msg.linear.x
         # msg.angular.z		        	
-
-        laser_ranges = self.ldi.get_range_array(0.0)
+        # original was 0.0
+        laser_ranges = self.ldi.get_range_array(90.0)
         if laser_ranges is None:
             self.get_logger().warning("Invalid range data, skipping, see if solves itself...")
             return
@@ -238,13 +244,85 @@ class NavigateSquare(Node):
         # reliable, so we might want to ignore NONEs. We also might want to select the minimum
         # range from our entire sweep.
         laser_ranges_min = min_ignore_None(laser_ranges)
+        global loop_1_flag # We  need this flag to detect the loop
+        global loop_2_flag
+        global loop_3_flag
+        global loop_4_flag 
 
         # If ALL the lidar returns are NONE, it means all returns were invalid (probably too close).
         # So only do something if the 
-        if laser_ranges_min and laser_ranges_min > 0.5:
+        
+        # This code block is for the starting time, so that we dont have to hard code things into this 
+        # if loop_flag == 0:
+        #     msg.linear.x = self.x_vel
+        
+            
+        # if loop_flag == 0 and laser_ranges_min and laser_ranges_min < 0.5: # Block on left
+        #     # msg.linear.x = 0.0 # Block detected, lets start moving around the box 
+        #     msg.linear.x = self.x_vel
+        #     loop_flag = 1
+            
+        
+        # if loop_flag == 1 and laser_ranges_min and laser_ranges_min > 0.5: 
+        #     msg.angular.z = 1.0
+        #     msg.linear.x = 0.0
+            
+        # elif loop_flag == 1 and laser_ranges_min and laser_ranges_min < 0.5: 
+        #    msg.linear.x = self.x_vel
+ 
+
+        if loop_1_flag == 1 and laser_ranges_min and laser_ranges_min > 0.5:
             msg.linear.x = self.x_vel
-        elif laser_ranges_min and laser_ranges_min < 0.5:
+            loop_2_flag = 1
+        
+        elif loop_2_flag == 1 and laser_ranges_min and laser_ranges_min < 0.5:
+            loop_1_flag = 0 
+            msg.linear.x = self.x_vel
+            loop_3_flag = 1
+        
+        elif loop_3_flag == 1 and laser_ranges_min and laser_ranges_min > 0.5:
+            loop_2_flag = 0
+            msg.linear.x = 0.0
+            loop_3_flag = 0 # Setting this flag to zero within loop3 not loop4 right now 
+            loop_4_flag = 1
+        
+        elif loop_4_flag == 1: 
             msg.angular.z = 1.0
+            if laser_ranges_min and laser_ranges_min >= 0.5:
+                msg.angular.z = 1.0
+            elif laser_ranges_min and laser_ranges_min < 0.5:
+                msg.angular.z = 0.8
+                loop_4_flag = 0
+                
+
+
+      
+
+        
+
+
+            
+            # now wait for the box to disapear
+            
+  
+        # elif laser_ranges_min and laser_ranges_min > 0.5:
+        #         msg.angular.z = 1.0
+        #         msg.linear.x = 0.0
+
+        
+
+        
+
+        # if laser_ranges_min and laser_ranges_min < 0.5:
+        #     msg.linear.x = self.x_vel
+        # elif laser_ranges_min and laser_ranges_min > 0.5:
+        #     msg.angular.z = 1.0
+
+        #original
+        # if laser_ranges_min and laser_ranges_min > 0.5:
+        #     msg.linear.x = self.x_vel
+        # elif laser_ranges_min and laser_ranges_min < 0.5:
+        #     msg.angular.z = 1.0
 
         self.pub_vel.publish(msg)
         self.get_logger().info("Sent: " + str(msg))      
@@ -254,8 +332,8 @@ class NavigateSquare(Node):
 
         #self.get_logger().info(f'Timer hit')
 
-        self.control_example_odom()
-        #self.control_example_lidar()  
+        #self.control_example_odom()
+        self.control_example_lidar()  
 
     def odom_callback(self, msg):
         """Callback on 'odom' subscription"""
