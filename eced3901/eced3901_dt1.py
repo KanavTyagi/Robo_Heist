@@ -20,6 +20,7 @@ loop_1_flag = 1
 loop_2_flag = 0
 loop_3_flag = 0
 loop_4_flag = 0
+Turn_counter = 0
 
 from std_msgs.msg import String
 from nav_msgs.msg import Odometry
@@ -248,6 +249,7 @@ class NavigateSquare(Node):
         global loop_2_flag
         global loop_3_flag
         global loop_4_flag 
+        global Turn_counter
 
         # If ALL the lidar returns are NONE, it means all returns were invalid (probably too close).
         # So only do something if the 
@@ -270,7 +272,10 @@ class NavigateSquare(Node):
         # elif loop_flag == 1 and laser_ranges_min and laser_ranges_min < 0.5: 
         #    msg.linear.x = self.x_vel
  
-
+        if Turn_counter > 3:
+            msg.linear.x = 0.0
+            msg.angular.z = 0.0
+            return
         if loop_1_flag == 1 and laser_ranges_min and laser_ranges_min > 0.5:
             msg.linear.x = self.x_vel
             loop_2_flag = 1
@@ -293,6 +298,11 @@ class NavigateSquare(Node):
             elif laser_ranges_min and laser_ranges_min < 0.5:
                 msg.angular.z = 0.8
                 loop_4_flag = 0
+                loop_2_flag = 0
+                loop_3_flag = 0
+                loop_1_flag = 1
+                Turn_counter+= 1
+
                 
 
 
