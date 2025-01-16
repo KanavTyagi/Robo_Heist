@@ -21,6 +21,9 @@ loop_2_flag = 0
 loop_3_flag = 0
 loop_4_flag = 0
 Turn_counter = 0
+timer_counter = 0.0
+check_move = 0
+
 
 from std_msgs.msg import String
 from nav_msgs.msg import Odometry
@@ -215,16 +218,26 @@ class NavigateSquare(Node):
         # This has two fields:
         # msg.linear.x
         # msg.angular.z
-		        	
+		
+        global timer_counter
 		# Calculate distance travelled from initial
         self.d_now = pow( pow(self.x_now - self.x_init, 2) + pow(self.y_now - self.y_init, 2), 0.5 )
 
+        print(f"-------D_Now----------------{self.d_now}----------------------------")
+        print(f"--------d_AIM---------------{self.d_aim}----------------------------")
         if self.d_now < self.d_aim:
             msg.linear.x = self.x_vel
             msg.angular.z = 0.0            
         else:
-            msg.linear.x = 0.0 # //double(rand())/double(RAND_MAX); //fun
-            msg.angular.z = 0.0 # //2*double(rand())/double(RAND_MAX) - 1; //fun
+            if timer_counter < 18:
+
+                msg.linear.x = 0.0 # //double(rand())/double(RAND_MAX); //fun
+                msg.angular.z = 1.0 # //2*double(rand())/double(RAND_MAX) - 1; //fun
+                timer_counter += 1
+            elif timer_counter > 18:
+                msg.linear.x = 0.0 # //double(rand())/double(RAND_MAX); //fun
+                msg.angular.z = 0.0 # //2*double(rand())/double(RAND_MAX) - 1; //fun
+
 
         self.pub_vel.publish(msg)
         self.get_logger().info("Sent: " + str(msg))    
@@ -250,6 +263,8 @@ class NavigateSquare(Node):
         global loop_3_flag
         global loop_4_flag 
         global Turn_counter
+        global timer_counter
+        global check_move
 
         # If ALL the lidar returns are NONE, it means all returns were invalid (probably too close).
         # So only do something if the 
@@ -291,18 +306,42 @@ class NavigateSquare(Node):
             msg.linear.x = 0.0
             loop_3_flag = 0 # Setting this flag to zero within loop3 not loop4 right now 
             loop_4_flag = 1
+            # if check_move < 3:
+            #     check_move += 1
+            # else:
+
+            #     loop_2_flag = 0
+            #     msg.linear.x = 0.0
+            #     loop_3_flag = 0 # Setting this flag to zero within loop3 not loop4 right now 
+            #     loop_4_flag = 1
+            #     check_move = 0
         
         elif loop_4_flag == 1: 
-            msg.angular.z = 1.0
-            if laser_ranges_min and laser_ranges_min >= 0.5:
-                msg.angular.z = 1.0
-            elif laser_ranges_min and laser_ranges_min < 0.5:
-                msg.angular.z = 0.8
+
+            if timer_counter < 15:
+
+                msg.linear.x = 0.0 # //double(rand())/double(RAND_MAX); //fun
+                msg.angular.z = 1.0 # //2*double(rand())/double(RAND_MAX) - 1; //fun
+                timer_counter += 1
+            elif timer_counter >= 15:
+                msg.linear.x = 1.0 # //double(rand())/double(RAND_MAX); //fun
+                msg.angular.z = 0.0 # //2*double(rand())/double(RAND_MAX) - 1; //fun
                 loop_4_flag = 0
                 loop_2_flag = 0
                 loop_3_flag = 0
                 loop_1_flag = 1
-                Turn_counter+= 1
+                Turn_counter += 1
+                timer_counter = 0
+            # msg.angular.z = 1.0
+            # if laser_ranges_min and laser_ranges_min >= 0.5:
+            #     msg.angular.z = 1.0
+            # elif laser_ranges_min and laser_ranges_min < 0.5:
+            #     msg.angular.z = 0.8
+            #     loop_4_flag = 0
+            #     loop_2_flag = 0
+            #     loop_3_flag = 0
+            #     loop_1_flag = 1
+            #     Turn_counter+= 1
 
                 
 
