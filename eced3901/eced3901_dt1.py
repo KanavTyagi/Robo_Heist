@@ -23,7 +23,7 @@ loop_4_flag = 0
 Turn_counter = 0
 timer_counter = 0.0
 check_move = 0
-
+wait_after_tun = 0
 
 from std_msgs.msg import String
 from nav_msgs.msg import Odometry
@@ -265,6 +265,7 @@ class NavigateSquare(Node):
         global Turn_counter
         global timer_counter
         global check_move
+        global wait_after_tun
 
         # If ALL the lidar returns are NONE, it means all returns were invalid (probably too close).
         # So only do something if the 
@@ -318,20 +319,26 @@ class NavigateSquare(Node):
         
         elif loop_4_flag == 1: 
 
-            if timer_counter < 15:
+            if timer_counter < 16:
 
                 msg.linear.x = 0.0 # //double(rand())/double(RAND_MAX); //fun
                 msg.angular.z = 1.0 # //2*double(rand())/double(RAND_MAX) - 1; //fun
                 timer_counter += 1
-            elif timer_counter >= 15:
-                msg.linear.x = 1.0 # //double(rand())/double(RAND_MAX); //fun
-                msg.angular.z = 0.0 # //2*double(rand())/double(RAND_MAX) - 1; //fun
-                loop_4_flag = 0
-                loop_2_flag = 0
-                loop_3_flag = 0
-                loop_1_flag = 1
-                Turn_counter += 1
-                timer_counter = 0
+            elif timer_counter >= 16:
+                if wait_after_tun < 5:
+                    msg.linear.x = 0.0 # //double(rand())/double(RAND_MAX); //fun
+                    msg.angular.z = 0.0 # //2*double(rand())/double(RAND_MAX) - 1; //fun    
+                    wait_after_tun += 1
+                else:
+                    wait_after_tun = 0     
+                    msg.linear.x = 1.0 # //double(rand())/double(RAND_MAX); //fun
+                    msg.angular.z = 0.0 # //2*double(rand())/double(RAND_MAX) - 1; //fun
+                    loop_4_flag = 0
+                    loop_2_flag = 0
+                    loop_3_flag = 0
+                    loop_1_flag = 1
+                    Turn_counter += 1
+                    timer_counter = 0
             # msg.angular.z = 1.0
             # if laser_ranges_min and laser_ranges_min >= 0.5:
             #     msg.angular.z = 1.0
