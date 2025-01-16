@@ -271,12 +271,13 @@ class NavigateSquare(Node):
             
         # elif loop_flag == 1 and laser_ranges_min and laser_ranges_min < 0.5: 
         #    msg.linear.x = self.x_vel
- 
+        print(f"-----------------------{laser_ranges_min}----------------------------")
+
         if Turn_counter > 3:
             msg.linear.x = 0.0
             msg.angular.z = 0.0
-            return
-        if loop_1_flag == 1 and laser_ranges_min and laser_ranges_min > 0.5:
+        
+        elif loop_1_flag == 1 and laser_ranges_min and laser_ranges_min > 0.5:
             msg.linear.x = self.x_vel
             loop_2_flag = 1
         
