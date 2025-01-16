@@ -289,19 +289,31 @@ class NavigateSquare(Node):
         #    msg.linear.x = self.x_vel
         print(f"-----------------------{laser_ranges_min}----------------------------")
 
-        if Turn_counter > 3:
+        if Turn_counter > 4:
             msg.linear.x = 0.0
             msg.angular.z = 0.0
         
-        elif loop_1_flag == 1 and laser_ranges_min and laser_ranges_min > 0.5:
+        elif loop_1_flag == 1 and laser_ranges_min and laser_ranges_min > 0.5: # moving to find the box 
+            
             msg.linear.x = self.x_vel
             loop_2_flag = 1
         
-        elif loop_2_flag == 1 and laser_ranges_min and laser_ranges_min < 0.5:
+        elif loop_2_flag == 1 and laser_ranges_min and laser_ranges_min < 0.5: # moving when the box is found 
+            # if laser_ranges_min < 0.2:
+            #     msg.angular.z = -0.05
+            #     print("---------------------------------------------------")
+
+            # elif laser_ranges_min > 0.3:
+            #     msg.angular.z = 0.05
+            #     print("++++++++++++++++++++++++++++++++++++++++++++++++")
+            
             loop_1_flag = 0 
             msg.linear.x = self.x_vel
             loop_3_flag = 1
-        
+
+
+
+            
         elif loop_3_flag == 1 and laser_ranges_min and laser_ranges_min > 0.5:
             loop_2_flag = 0
             msg.linear.x = 0.0
@@ -319,36 +331,36 @@ class NavigateSquare(Node):
         
         elif loop_4_flag == 1: 
 
-            if timer_counter < 16:
+            # if timer_counter < 16:
 
-                msg.linear.x = 0.0 # //double(rand())/double(RAND_MAX); //fun
-                msg.angular.z = 1.0 # //2*double(rand())/double(RAND_MAX) - 1; //fun
-                timer_counter += 1
-            elif timer_counter >= 16:
-                if wait_after_tun < 5:
-                    msg.linear.x = 0.0 # //double(rand())/double(RAND_MAX); //fun
-                    msg.angular.z = 0.0 # //2*double(rand())/double(RAND_MAX) - 1; //fun    
-                    wait_after_tun += 1
-                else:
-                    wait_after_tun = 0     
-                    msg.linear.x = 1.0 # //double(rand())/double(RAND_MAX); //fun
-                    msg.angular.z = 0.0 # //2*double(rand())/double(RAND_MAX) - 1; //fun
-                    loop_4_flag = 0
-                    loop_2_flag = 0
-                    loop_3_flag = 0
-                    loop_1_flag = 1
-                    Turn_counter += 1
-                    timer_counter = 0
-            # msg.angular.z = 1.0
-            # if laser_ranges_min and laser_ranges_min >= 0.5:
-            #     msg.angular.z = 1.0
-            # elif laser_ranges_min and laser_ranges_min < 0.5:
-            #     msg.angular.z = 0.8
-            #     loop_4_flag = 0
-            #     loop_2_flag = 0
-            #     loop_3_flag = 0
-            #     loop_1_flag = 1
-            #     Turn_counter+= 1
+            #     msg.linear.x = 0.0 # //double(rand())/double(RAND_MAX); //fun
+            #     msg.angular.z = 1.0 # //2*double(rand())/double(RAND_MAX) - 1; //fun
+            #     timer_counter += 1
+            # elif timer_counter >= 16:
+            #     if wait_after_tun < 5:
+            #         msg.linear.x = 0.0 # //double(rand())/double(RAND_MAX); //fun
+            #         msg.angular.z = 0.0 # //2*double(rand())/double(RAND_MAX) - 1; //fun    
+            #         wait_after_tun += 1
+            #     else:
+            #         wait_after_tun = 0     
+            #         msg.linear.x = 1.0 # //double(rand())/double(RAND_MAX); //fun
+            #         msg.angular.z = 0.0 # //2*double(rand())/double(RAND_MAX) - 1; //fun
+            #         loop_4_flag = 0
+            #         loop_2_flag = 0
+            #         loop_3_flag = 0
+            #         loop_1_flag = 1
+            #         Turn_counter += 1
+            #         timer_counter = 0
+            msg.angular.z = 1.0
+            if laser_ranges_min and laser_ranges_min >= 0.5:
+                msg.angular.z = 1.0
+            elif laser_ranges_min and laser_ranges_min < 0.5:
+                msg.angular.z = 0.8
+                loop_4_flag = 0
+                loop_2_flag = 0
+                loop_3_flag = 0
+                loop_1_flag = 1
+                Turn_counter+= 1
 
                 
 
