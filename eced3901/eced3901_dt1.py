@@ -171,7 +171,7 @@ class NavigateSquare(Node):
 
         # WARNING: Check for updates, note this is set and will run backwards
         #          on the physical model but correctly in simulation.
-        self.x_vel = -0.2
+        self.x_vel = -0.1
 
         self.x_now = 0.0
         self.x_init = 0.0
@@ -249,7 +249,7 @@ class NavigateSquare(Node):
         # msg.linear.x
         # msg.angular.z		        	
         # original was 0.0
-        laser_ranges = self.ldi.get_range_array(90.0)
+        laser_ranges = self.ldi.get_range_array(86.0)
         if laser_ranges is None:
             self.get_logger().warning("Invalid range data, skipping, see if solves itself...")
             return
@@ -331,7 +331,7 @@ class NavigateSquare(Node):
                     wait_after_tun += 1
                 else:
                     wait_after_tun = 0     
-                    msg.linear.x = 1.0 # //double(rand())/double(RAND_MAX); //fun
+                    msg.linear.x = self.x_vel# //double(rand())/double(RAND_MAX); //fun
                     msg.angular.z = 0.0 # //2*double(rand())/double(RAND_MAX) - 1; //fun
                     loop_4_flag = 0
                     loop_2_flag = 0
