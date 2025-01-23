@@ -15,6 +15,8 @@
 import rclpy
 from rclpy.node import Node
 import time 
+import math
+
 
 loop_1_flag = 1
 loop_2_flag = 0
@@ -24,6 +26,8 @@ Turn_counter = 0
 timer_counter = 0.0
 check_move = 0
 wait_after_tun = 0
+
+turn_correct = 1
 
 from std_msgs.msg import String
 from nav_msgs.msg import Odometry
@@ -35,6 +39,21 @@ from geometry_msgs.msg import Twist
 from sensor_msgs.msg import LaserScan
 
 from collections import deque
+
+def euler_from_quaternion(quaternion):
+    x, y, z, w = quaternion
+    sinr_cosp = 2 * (w * x + y * z)
+    cosr_cosp = 1 - 2 * (x * x + y * y)
+    roll = math.atan2(sinr_cosp, cosr_cosp)
+
+    sinp = 2 * (w * y - z * x)
+    pitch = math.asin(sinp) if abs(sinp) < 1 else math.copysign(math.pi / 2, sinp)
+
+    siny_cosp = 2 * (w * z + x * y)
+    cosy_cosp = 1 - 2 * (y * y + z * z)
+    yaw = math.atan2(siny_cosp, cosy_cosp)
+
+    return roll, pitch, yaw
 
 class LaserDataInterface(object):
 
@@ -179,8 +198,10 @@ class NavigateSquare(Node):
         self.y_init = 0.0
         self.d_now = 0.0
         self.d_aim = 1.0
+        self.yaw_now = 0.0
 
         self.laser_range = None
+
 
         # Subscribe to odometry
         self.sub_odom = self.create_subscription(
@@ -249,7 +270,7 @@ class NavigateSquare(Node):
         # msg.linear.x
         # msg.angular.z		        	
         # original was 0.0
-        laser_ranges = self.ldi.get_range_array(86.0)
+        laser_ranges = self.ldi.get_range_array(87.0)
         if laser_ranges is None:
             self.get_logger().warning("Invalid range data, skipping, see if solves itself...")
             return
@@ -266,7 +287,7 @@ class NavigateSquare(Node):
         global timer_counter
         global check_move
         global wait_after_tun
-
+        global turn_correct
         # If ALL the lidar returns are NONE, it means all returns were invalid (probably too close).
         # So only do something if the 
         
@@ -319,26 +340,79 @@ class NavigateSquare(Node):
         
         elif loop_4_flag == 1: 
 
-            if timer_counter < 16:
-
-                msg.linear.x = 0.0 # //double(rand())/double(RAND_MAX); //fun
-                msg.angular.z = 1.0 # //2*double(rand())/double(RAND_MAX) - 1; //fun
-                timer_counter += 1
-            elif timer_counter >= 16:
-                if wait_after_tun < 5:
-                    msg.linear.x = 0.0 # //double(rand())/double(RAND_MAX); //fun
-                    msg.angular.z = 0.0 # //2*double(rand())/double(RAND_MAX) - 1; //fun    
-                    wait_after_tun += 1
+            #self.odom_callback
+            
+            
+            print(f"-------------------//////{math.degrees(self.yaw_now)}----------------------------")
+            print("-------------------------------------1---------------------------------------")
+            if Turn_counter < 2:
+                if math.degrees(self.yaw_now) < (Turn_counter * 85.0) + 85.0:
+                    msg.angular.z = 0.5  # Turn left
+                    print("-------------------------------------2---------------------------------------")
                 else:
-                    wait_after_tun = 0     
-                    msg.linear.x = self.x_vel# //double(rand())/double(RAND_MAX); //fun
-                    msg.angular.z = 0.0 # //2*double(rand())/double(RAND_MAX) - 1; //fun
                     loop_4_flag = 0
                     loop_2_flag = 0
                     loop_3_flag = 0
                     loop_1_flag = 1
                     Turn_counter += 1
-                    timer_counter = 0
+                    print("-------------------------------------3---------------------------------------")
+
+
+            elif Turn_counter == 2 :
+                if math.degrees(self.yaw_now) > 0:
+                    msg.angular.z = 0.5  # Turn left
+                    print("-------------------------------------4---------------------------------------")
+                elif math.degrees(self.yaw_now) < -100.0:
+                    msg.angular.z = 0.5  # Turn left
+                    print("-------------------------------------4.5---------------------------------------")
+
+                else:
+                    loop_4_flag = 0
+                    loop_2_flag = 0
+                    loop_3_flag = 0
+                    loop_1_flag = 1
+                    Turn_counter += 1
+                    print("-------------------------------------5---------------------------------------")
+            elif Turn_counter == 3:
+                if math.degrees(self.yaw_now) < 0:
+                    msg.angular.z = 0.5  # Turn left
+                    print("-------------------------------------6---------------------------------------")
+                else:
+                    loop_4_flag = 0
+                    loop_2_flag = 0
+                    loop_3_flag = 0
+                    loop_1_flag = 1
+                    Turn_counter += 1
+                    print("-------------------------------------7---------------------------------------")
+
+
+            print("-------------------------------------8---------------------------------------")
+
+
+
+
+
+
+            # if timer_counter < 16:
+
+            #     msg.linear.x = 0.0 # //double(rand())/double(RAND_MAX); //fun
+            #     msg.angular.z = 1.0 # //2*double(rand())/double(RAND_MAX) - 1; //fun
+            #     timer_counter += 1
+            # elif timer_counter >= 16:
+            #     if wait_after_tun < 5:
+            #         msg.linear.x = 0.0 # //double(rand())/double(RAND_MAX); //fun
+            #         msg.angular.z = 0.0 # //2*double(rand())/double(RAND_MAX) - 1; //fun    
+            #         wait_after_tun += 1
+            #     else:
+            #         wait_after_tun = 0     
+            #         msg.linear.x = self.x_vel# //double(rand())/double(RAND_MAX); //fun
+            #         msg.angular.z = 0.0 # //2*double(rand())/double(RAND_MAX) - 1; //fun
+            #         loop_4_flag = 0
+            #         loop_2_flag = 0
+            #         loop_3_flag = 0
+            #         loop_1_flag = 1
+            #         Turn_counter += 1
+            #         timer_counter = 0
             # msg.angular.z = 1.0
             # if laser_ranges_min and laser_ranges_min >= 0.5:
             #     msg.angular.z = 1.0
@@ -393,10 +467,24 @@ class NavigateSquare(Node):
         self.control_example_lidar()  
 
     def odom_callback(self, msg):
-        """Callback on 'odom' subscription"""
-        #self.get_logger().info('Msg Data: "%s"' % msg)        
-        self.x_now = msg.pose.pose.position.x
-        self.y_now = msg.pose.pose.position.y
+            """Callback on 'odom' subscription"""
+            # Extract position
+            self.x_now = msg.pose.pose.position.x
+            self.y_now = msg.pose.pose.position.y
+
+            # Extract orientation quaternion
+            orientation_q = msg.pose.pose.orientation
+            orientation_list = [orientation_q.x, orientation_q.y, orientation_q.z, orientation_q.w]
+
+            # Convert quaternion to Euler angles
+            (roll, pitch, yaw) = euler_from_quaternion(orientation_list)
+
+            self.yaw_now = yaw  # Add this line to store yaw as a class variable
+            # Print the yaw (heading angle in radians)
+            self.get_logger().info(f"Current Yaw (Radians): {yaw}")
+            self.get_logger().info(f"Current Yaw (Degrees): {math.degrees(yaw)}")
+
+
 
     def range_callback(self, msg):
         """Callback on 'range' subscription"""
