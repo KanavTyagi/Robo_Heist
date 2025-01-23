@@ -270,20 +270,35 @@ class NavigateSquare(Node):
         # msg.linear.x
         # msg.angular.z		        	
         # original was 0.0
-        laser_ranges = self.ldi.get_range_array(87.0)
-        if laser_ranges is None:
-            self.get_logger().warning("Invalid range data, skipping, see if solves itself...")
-            return
+        global Turn_counter
+        
+        if Turn_counter < 3 :
 
-        # This gets the minimum range, but ignores NONE values. The LIDAR data isn't always
-        # reliable, so we might want to ignore NONEs. We also might want to select the minimum
-        # range from our entire sweep.
-        laser_ranges_min = min_ignore_None(laser_ranges)
+            laser_ranges = self.ldi.get_range_array(87.0)
+            if laser_ranges is None:
+                self.get_logger().warning("Invalid range data, skipping, see if solves itself...")
+                return
+
+            # This gets the minimum range, but ignores NONE values. The LIDAR data isn't always
+            # reliable, so we might want to ignore NONEs. We also might want to select the minimum
+            # range from our entire sweep.
+            laser_ranges_min = min_ignore_None(laser_ranges)
+        elif Turn_counter >= 3 :
+            laser_ranges = self.ldi.get_range_array(79.0)    ## can cahnge to 78 on the day of if we want to stop closer 
+            if laser_ranges is None:
+                self.get_logger().warning("Invalid range data, skipping, see if solves itself...")
+                return
+
+            # This gets the minimum range, but ignores NONE values. The LIDAR data isn't always
+            # reliable, so we might want to ignore NONEs. We also might want to select the minimum
+            # range from our entire sweep.
+            laser_ranges_min = min_ignore_None(laser_ranges)
+
         global loop_1_flag # We  need this flag to detect the loop
         global loop_2_flag
         global loop_3_flag
         global loop_4_flag 
-        global Turn_counter
+        
         global timer_counter
         global check_move
         global wait_after_tun
@@ -311,8 +326,12 @@ class NavigateSquare(Node):
         print(f"-----------------------{laser_ranges_min}----------------------------")
 
         if Turn_counter > 3:
+            
             msg.linear.x = 0.0
             msg.angular.z = 0.0
+
+            
+
         
         elif loop_1_flag == 1 and laser_ranges_min and laser_ranges_min > 0.5:
             msg.linear.x = self.x_vel
@@ -346,7 +365,7 @@ class NavigateSquare(Node):
             print(f"-------------------//////{math.degrees(self.yaw_now)}----------------------------")
             print("-------------------------------------1---------------------------------------")
             if Turn_counter < 2:
-                if math.degrees(self.yaw_now) < (Turn_counter * 85.0) + 85.0:
+                if math.degrees(self.yaw_now) < (Turn_counter * 89.0) + 85.0:
                     msg.angular.z = 0.5  # Turn left
                     print("-------------------------------------2---------------------------------------")
                 else:
@@ -362,7 +381,7 @@ class NavigateSquare(Node):
                 if math.degrees(self.yaw_now) > 0:
                     msg.angular.z = 0.5  # Turn left
                     print("-------------------------------------4---------------------------------------")
-                elif math.degrees(self.yaw_now) < -100.0:
+                elif math.degrees(self.yaw_now) < -93.0:
                     msg.angular.z = 0.5  # Turn left
                     print("-------------------------------------4.5---------------------------------------")
 
@@ -378,6 +397,7 @@ class NavigateSquare(Node):
                     msg.angular.z = 0.5  # Turn left
                     print("-------------------------------------6---------------------------------------")
                 else:
+                    #msg.linear.x = -0.20
                     loop_4_flag = 0
                     loop_2_flag = 0
                     loop_3_flag = 0
