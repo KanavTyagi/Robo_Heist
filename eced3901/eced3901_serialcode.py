@@ -118,7 +118,7 @@ class NavigateSquare(Node):
         self.d_now = pow( pow(self.x_now - self.x_init, 2) + pow(self.y_now - self.y_init, 2), 0.5 )
 
         if self.d_now < self.d_aim:
-            msg.linear.x = self.x_vel
+            msg.linear.x = ((self.sensor.read_adc()* 1.0) / 3000.0)
             msg.angular.z = 0.0            
         else:
             msg.linear.x = 0.0 # //double(rand())/double(RAND_MAX); //fun

@@ -26,6 +26,7 @@ Turn_counter = 0
 timer_counter = 0.0
 check_move = 0
 wait_after_tun = 0
+move_to_front = 0
 
 turn_correct = 1
 
@@ -284,7 +285,7 @@ class NavigateSquare(Node):
             # range from our entire sweep.
             laser_ranges_min = min_ignore_None(laser_ranges)
         elif Turn_counter >= 3 :
-            laser_ranges = self.ldi.get_range_array(79.0)    ## can cahnge to 78 on the day of if we want to stop closer 
+            laser_ranges = self.ldi.get_range_array(81.0)    ## can cahnge to 78 on the day of if we want to stop closer 
             if laser_ranges is None:
                 self.get_logger().warning("Invalid range data, skipping, see if solves itself...")
                 return
@@ -303,6 +304,7 @@ class NavigateSquare(Node):
         global check_move
         global wait_after_tun
         global turn_correct
+        global move_to_front
         # If ALL the lidar returns are NONE, it means all returns were invalid (probably too close).
         # So only do something if the 
         
@@ -326,9 +328,15 @@ class NavigateSquare(Node):
         print(f"-----------------------{laser_ranges_min}----------------------------")
 
         if Turn_counter > 3:
+            if move_to_front < 6:
+                msg.linear.x = self.x_vel
+                msg.angular.z = 0.0
+                move_to_front += 1
+            else:
+
             
-            msg.linear.x = 0.0
-            msg.angular.z = 0.0
+                msg.linear.x = 0.0
+                msg.angular.z = 0.0
 
             
 
@@ -365,7 +373,7 @@ class NavigateSquare(Node):
             print(f"-------------------//////{math.degrees(self.yaw_now)}----------------------------")
             print("-------------------------------------1---------------------------------------")
             if Turn_counter < 2:
-                if math.degrees(self.yaw_now) < (Turn_counter * 89.0) + 85.0:
+                if math.degrees(self.yaw_now) < (Turn_counter * 91.0) + 85.0: # originally 85
                     msg.angular.z = 0.5  # Turn left
                     print("-------------------------------------2---------------------------------------")
                 else:
@@ -381,7 +389,7 @@ class NavigateSquare(Node):
                 if math.degrees(self.yaw_now) > 0:
                     msg.angular.z = 0.5  # Turn left
                     print("-------------------------------------4---------------------------------------")
-                elif math.degrees(self.yaw_now) < -93.0:
+                elif math.degrees(self.yaw_now) < -95.0: # was 93 changed to 95 
                     msg.angular.z = 0.5  # Turn left
                     print("-------------------------------------4.5---------------------------------------")
 
