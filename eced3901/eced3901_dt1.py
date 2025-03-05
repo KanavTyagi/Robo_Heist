@@ -1,3 +1,4 @@
+#!/usr/bin/env python3
 # Copyright 2016 Open Source Robotics Foundation, Inc.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -14,540 +15,797 @@
 
 import rclpy
 from rclpy.node import Node
-import time 
 import math
 
-
-loop_1_flag = 1
-loop_2_flag = 0
-loop_3_flag = 0
-loop_4_flag = 0
-Turn_counter = 0
-timer_counter = 0.0
-check_move = 0
-wait_after_tun = 0
-move_to_front = 0
-
-turn_correct = 1
-
-from std_msgs.msg import String
-from nav_msgs.msg import Odometry
-
-# http://docs.ros.org/en/noetic/api/geometry_msgs/html/index-msg.html
-from geometry_msgs.msg import Pose
 from geometry_msgs.msg import Twist
-
-from sensor_msgs.msg import LaserScan
-
-from collections import deque
+from nav_msgs.msg import Odometry
 
 def euler_from_quaternion(quaternion):
     x, y, z, w = quaternion
     sinr_cosp = 2 * (w * x + y * z)
     cosr_cosp = 1 - 2 * (x * x + y * y)
     roll = math.atan2(sinr_cosp, cosr_cosp)
-
     sinp = 2 * (w * y - z * x)
     pitch = math.asin(sinp) if abs(sinp) < 1 else math.copysign(math.pi / 2, sinp)
-
     siny_cosp = 2 * (w * z + x * y)
     cosy_cosp = 1 - 2 * (y * y + z * z)
     yaw = math.atan2(siny_cosp, cosy_cosp)
-
     return roll, pitch, yaw
 
-class LaserDataInterface(object):
+def normalize_angle(angle):
+    """Normalize angle to be within [-pi, pi]."""
+    while angle > math.pi:
+        angle -= 2 * math.pi
+    while angle <= -math.pi:
+        angle += 2 * math.pi
+    return angle
 
-    def __init__(self, storage_depth=4, logger=None):
-        self.laser_data = deque()
-        self.depth = storage_depth
-        self.logger = logger
-
-    def get_logger(self):
-        if self.logger:
-            return self.logger
-
-    def get_range_array(self, center_deg, left_offset_deg=-5, right_offset_deg=+5, invalid_data=None):
-        """
-        This function should return an array of lidar data. Set center_deg (0 = front), the array starts at left_offset_deg
-        and ends at right_offset_deg. You can choose to select specific points within the offset for example.
-
-        WARNING: THIS FUNCTION IS NOT TESTED AND MAY NOT WORK AS INTENDED. NOT SUGGESTED TO USE AS-IS.
-        """
-
-        if center_deg < -180 or center_deg > 180:
-            raise ValueError("Invalid range: %d"%center_deg)
-
-        if left_offset_deg < -180 or left_offset_deg > 0:
-            raise ValueError("Invalid left offset: %d"%left_offset_deg)
-
-        if right_offset_deg > 180 or right_offset_deg < 0:
-            raise ValueError("Invalid right offset: %d"%right_offset_deg)
-
-        # No data yet
-        if len(self.laser_data) == 0:
-            return None
-
-        angleset_deg = (self.anglestep * 180.0) / 3.14159
-        offset_i = round(center_deg / angleset_deg)
-        offset_pos = round(right_offset_deg / angleset_deg)
-        offset_neg = round(left_offset_deg / angleset_deg)
-
-        #Get absolute values, which may be negative!
-        start = offset_i + offset_neg
-        end = offset_i + offset_pos
-        
-        # Remap to -180 to 0 range
-        if start > 180:
-            start = start - 360
-
-        if end > 180:
-            end = end - 360
-
-        # Remap to 180 to 0 range
-        if start < -180:
-            start = start + 360
-        
-        if end < -180:
-            end = end + 360
-
-        tempdata = self.laser_data[0]
-        data = list(map(lambda x: None if x < self.minrange or x > self.maxrange else x, tempdata))
-        
-        #self.get_logger().info('Scan Data: "%s"' % str(data))
-                
-        # Index 0 maps to 0, Index len/2 maps to 180, Index len maps to -180
-        # Remap this so we have array as expected from -180 to 180
-        zero_offset = int(len(data) / 2)
-        new_slice = data[zero_offset:] + data[:(zero_offset-1)]
-
-        # Uncomment this to see scan data in console (chatty)
-        self.get_logger().info('Scan Data: "%d"' % len(new_slice))
-        
-        # Normal - we just take a slice
-        start_index = round(start / angleset_deg)
-        end_index = round(end / angleset_deg)
-
-        start_index += zero_offset
-        end_index += zero_offset
-
-        if end_index > len(data):
-            end_index = len(data)-1
-            raise ValueError("Oops?!")
-        
-        if start_index < 0:
-            start_index = 0
-            raise ValueError("Oops?!")
-
-        if end > start:
-            lidar_data = new_slice[start_index:end_index]
-            lidar_data = lidar_data[::-1]
-            #self.get_logger().info('Scan Data: "%d:%d"' % (start_index, end_index))
-            self.get_logger().info('Scan Data: "%s"' % str(lidar_data))
-            return lidar_data
-        else:
-            raise NotImplementedError("Function cannot deal with splitting array (typically 180 / -180)")
-
-
-    def process_laser_msg(self, msg):
-        self.anglestep = msg.angle_increment
-        self.minrange = msg.range_min
-        self.maxrange = msg.range_max
-        ranges = msg.ranges[0:]
-
-        # Index 0 is front of robot & counts clockwise from there
-        num_points = len(ranges)
-
-        self.laser_data.append(msg.ranges)
-
-        # Get rid of old data
-        if len(self.laser_data) > self.depth:
-            self.laser_data.popleft()
-
-
-def noneIsInfinite(value):
-    if value is None:
-        return float("inf")
-    else:
-        return value
-
-def min_ignore_None(data):
-    return min(data, key=noneIsInfinite)
-
-class NavigateSquare(Node):
-    """Simple class designed to navigate a square"""
-
+class GoStraight(Node):
+    """
+    This node performs the following sequence:
+      1. Drives straight for 105 cm.
+      2. Turns 90° to the right.
+      3. Reverses for 55 cm.
+      4. Pauses for a set duration.
+      5. Moves forward for 5 cm.
+      6. Turns 90° to the left.
+      7. Drives straight for 40 cm.
+      8. Turns 90° to the left.
+      9. Drives straight for 60 cm.
+     10. Turns 90° to the right.
+     11. Drives straight for 60 cm.
+     12. Performs a 180° turn (broken into two 90° turns).
+     13. Drives straight for 150 cm.
+     14. Turns 90° to the right.
+     15. Drives straight for 55 cm.
+     16. **New Turn1:** Turns 90° to the right.
+     17. **New Move1:** Drives straight for 50 cm.
+     18. **New Turn2:** Turns 90° to the right.
+     19. **New Move2:** Drives straight for 10 cm.
+     20. **New Turn3:** Turns 90° to the left.
+     21. **New Move3:** Drives straight for 50 cm.
+     22. **New Turn4:** Turns 90° to the right.
+     23. **New Move4:** Drives straight for 70 cm.
+     24. **New Turn5:** Turns 90° to the right.
+     25. **New Move5:** Drives straight for 120 cm and stops.
+    """
     def __init__(self):
-        #This calls the initilization function of the base Node class
-        super().__init__('navigate_square')
-
-        # We can either create variables here by declaring them
-        # as part of the 'self' class, or we could declare them
-        # earlier as part of the class itself. I find it easier
-        # to declare them here
-
-        # Ensure these are obviously floating point numbers and not
-        # integers (python is loosely typed)
-
-        # WARNING: Check for updates, note this is set and will run backwards
-        #          on the physical model but correctly in simulation.
-        self.x_vel = -0.1
-
-        self.x_now = 0.0
-        self.x_init = 0.0
-        self.y_now = 0.0
-        self.y_init = 0.0
-        self.d_now = 0.0
-        self.d_aim = 1.0
-        self.yaw_now = 0.0
-
-        self.laser_range = None
-
-
-        # Subscribe to odometry
-        self.sub_odom = self.create_subscription(
-            Odometry, #Matches the import at the top (nav_msgs.msg import Odometry)
-            'odom', #odom topic
-            self.odom_callback, #Call this function
-            10) #Queue size 10
-
-        # Publish to velocity
-        self.pub_vel = self.create_publisher(
-            Twist, #Expects the twist message format
-            'cmd_vel',
-            10) #Queue size 10
-
-        # Subscribe to lidar - this requires a policy, otherwise you won't see any data
-        qos_policy = rclpy.qos.QoSProfile(reliability=rclpy.qos.ReliabilityPolicy.BEST_EFFORT,
-                                          history=rclpy.qos.HistoryPolicy.KEEP_LAST,
-                                          depth=1)
-
-        self.sub_lidar = self.create_subscription(
-            LaserScan,
-            'scan',
-            self.range_callback,
-            qos_policy
-        )
-
-        self.ldi = LaserDataInterface(logger=self.get_logger())
-
+        super().__init__('go_straight_and_turn_sequence')
+        self.pub_vel = self.create_publisher(Twist, 'cmd_vel', 10)
+        self.sub_odom = self.create_subscription(Odometry, 'odom', self.odom_callback, 10)
         self.timer = self.create_timer(0.1, self.timer_callback)
 
-    def control_example_odom(self):
-        """ Control example using odomentry """
+        # Overall state machine:
+        # Existing states:
+        # "go_straight" -> "turn" -> "reverse" -> "pause" ->
+        # "small_forward" -> "small_turn" -> "final_move" -> "final_turn" ->
+        # "extra_first_move" -> "extra_turn" -> "extra_second_move" ->
+        # "final_extra_turn1" -> "final_extra_turn2" ->
+        # "post_final_move" -> "post_final_turn" -> "post_final_move2"
+        # New additional states:
+        # "new_turn1" -> "new_move1" -> "new_turn2" -> "new_move2" ->
+        # "new_turn3" -> "new_move3" -> "new_turn4" -> "new_move4" ->
+        # "new_turn5" -> "new_move5"
+        self.mode = "go_straight"
+        self.initialized = False
 
-        msg = Twist()
-        # This has two fields:
-        # msg.linear.x
-        # msg.angular.z
-		
-        global timer_counter
-		# Calculate distance travelled from initial
-        self.d_now = pow( pow(self.x_now - self.x_init, 2) + pow(self.y_now - self.y_init, 2), 0.5 )
+        # Odometry variables.
+        self.x_now = 0.0
+        self.y_now = 0.0
+        self.yaw_now = 0.0
 
-        print(f"-------D_Now----------------{self.d_now}----------------------------")
-        print(f"--------d_AIM---------------{self.d_aim}----------------------------")
-        if self.d_now < self.d_aim:
-            msg.linear.x = self.x_vel
-            msg.angular.z = 0.0            
-        else:
-            if timer_counter < 18:
+        # ----- Existing sequence parameters -----
+        self.distance_goal = 1.05     # 105 cm forward
+        self.forward_speed = -0.2
+        self.x_init = 0.0
+        self.y_init = 0.0
 
-                msg.linear.x = 0.0 # //double(rand())/double(RAND_MAX); //fun
-                msg.angular.z = 1.0 # //2*double(rand())/double(RAND_MAX) - 1; //fun
-                timer_counter += 1
-            elif timer_counter > 18:
-                msg.linear.x = 0.0 # //double(rand())/double(RAND_MAX); //fun
-                msg.angular.z = 0.0 # //2*double(rand())/double(RAND_MAX) - 1; //fun
+        self.turn_speed = -0.5        # 90° right turn
+        self.turn_angle = math.pi/2
+        self.yaw_init_turn = None
 
+        self.reverse_distance = 0.55   # 55 cm reverse
+        self.reverse_speed = 0.2
+        self.reverse_initialized = False
+        self.x_init_reverse = 0.0
+        self.y_init_reverse = 0.0
 
-        self.pub_vel.publish(msg)
-        self.get_logger().info("Sent: " + str(msg))    
+        self.pause_duration = 20
+        self.pause_counter = 0
 
-    def control_example_lidar(self):
-        """ Control example using LIDAR"""
-        msg = Twist()
-        # This has two fields:
-        # msg.linear.x
-        # msg.angular.z		        	
-        # original was 0.0
-        global Turn_counter
-        
-        if Turn_counter < 3 :
+        self.small_distance_goal = 0.05   # 5 cm forward
+        self.small_forward_speed = -0.2
+        self.small_move_initialized = False
+        self.x_init_small_move = 0.0
+        self.y_init_small_move = 0.0
 
-            laser_ranges = self.ldi.get_range_array(87.0)
-            if laser_ranges is None:
-                self.get_logger().warning("Invalid range data, skipping, see if solves itself...")
-                return
+        self.small_turn_speed = 0.5         # 90° left turn
+        self.small_turn_angle = math.pi/2
+        self.yaw_init_small_turn = None
+        self.small_turn_initialized = False
 
-            # This gets the minimum range, but ignores NONE values. The LIDAR data isn't always
-            # reliable, so we might want to ignore NONEs. We also might want to select the minimum
-            # range from our entire sweep.
-            laser_ranges_min = min_ignore_None(laser_ranges)
-        elif Turn_counter >= 3 :
-            laser_ranges = self.ldi.get_range_array(81.0)    ## can cahnge to 78 on the day of if we want to stop closer 
-            if laser_ranges is None:
-                self.get_logger().warning("Invalid range data, skipping, see if solves itself...")
-                return
+        self.final_distance_goal = 0.40     # 40 cm forward
+        self.final_forward_speed = -0.2
+        self.final_move_initialized = False
+        self.x_init_final_move = 0.0
+        self.y_init_final_move = 0.0
 
-            # This gets the minimum range, but ignores NONE values. The LIDAR data isn't always
-            # reliable, so we might want to ignore NONEs. We also might want to select the minimum
-            # range from our entire sweep.
-            laser_ranges_min = min_ignore_None(laser_ranges)
+        self.final_turn_speed = 0.5         # 90° left turn
+        self.final_turn_angle = math.pi/2
+        self.yaw_init_final_turn = None
+        self.final_turn_initialized = False
 
-        global loop_1_flag # We  need this flag to detect the loop
-        global loop_2_flag
-        global loop_3_flag
-        global loop_4_flag 
-        
-        global timer_counter
-        global check_move
-        global wait_after_tun
-        global turn_correct
-        global move_to_front
-        # If ALL the lidar returns are NONE, it means all returns were invalid (probably too close).
-        # So only do something if the 
-        
-        # This code block is for the starting time, so that we dont have to hard code things into this 
-        # if loop_flag == 0:
-        #     msg.linear.x = self.x_vel
-        
-            
-        # if loop_flag == 0 and laser_ranges_min and laser_ranges_min < 0.5: # Block on left
-        #     # msg.linear.x = 0.0 # Block detected, lets start moving around the box 
-        #     msg.linear.x = self.x_vel
-        #     loop_flag = 1
-            
-        
-        # if loop_flag == 1 and laser_ranges_min and laser_ranges_min > 0.5: 
-        #     msg.angular.z = 1.0
-        #     msg.linear.x = 0.0
-            
-        # elif loop_flag == 1 and laser_ranges_min and laser_ranges_min < 0.5: 
-        #    msg.linear.x = self.x_vel
-        print(f"-----------------------{laser_ranges_min}----------------------------")
+        self.extra_distance_goal = 0.60      # 60 cm forward
+        self.extra_forward_speed = -0.2
+        self.x_init_extra = 0.0
+        self.y_init_extra = 0.0
+        self.extra_move_initialized = False
 
-        if Turn_counter > 3:
-            if move_to_front < 6:
-                msg.linear.x = self.x_vel
-                msg.angular.z = 0.0
-                move_to_front += 1
-            else:
+        self.extra_turn_speed = -0.5         # 90° right turn
+        self.extra_turn_angle = math.pi/2
+        self.yaw_init_extra_turn = None
+        self.extra_turn_initialized = False
 
-            
-                msg.linear.x = 0.0
-                msg.angular.z = 0.0
+        self.extra_distance_goal2 = 0.60      # 60 cm forward
+        self.extra_forward_speed2 = -0.2
+        self.x_init_extra2 = 0.0
+        self.y_init_extra2 = 0.0
+        self.extra_move2_initialized = False
 
-            
+        self.final_extra_turn1_speed = 0.5    # First 90° left turn
+        self.final_extra_turn1_angle = math.pi/2
+        self.yaw_init_final_extra_turn1 = None
+        self.final_extra_turn1_initialized = False
 
-        
-        elif loop_1_flag == 1 and laser_ranges_min and laser_ranges_min > 0.5:
-            msg.linear.x = self.x_vel
-            loop_2_flag = 1
-        
-        elif loop_2_flag == 1 and laser_ranges_min and laser_ranges_min < 0.5:
-            loop_1_flag = 0 
-            msg.linear.x = self.x_vel
-            loop_3_flag = 1
-        
-        elif loop_3_flag == 1 and laser_ranges_min and laser_ranges_min > 0.5:
-            loop_2_flag = 0
-            msg.linear.x = 0.0
-            loop_3_flag = 0 # Setting this flag to zero within loop3 not loop4 right now 
-            loop_4_flag = 1
-            # if check_move < 3:
-            #     check_move += 1
-            # else:
+        self.final_extra_turn2_speed = 0.5    # Second 90° left turn
+        self.final_extra_turn2_angle = math.pi/2
+        self.yaw_init_final_extra_turn2 = None
+        self.final_extra_turn2_initialized = False
 
-            #     loop_2_flag = 0
-            #     msg.linear.x = 0.0
-            #     loop_3_flag = 0 # Setting this flag to zero within loop3 not loop4 right now 
-            #     loop_4_flag = 1
-            #     check_move = 0
-        
-        elif loop_4_flag == 1: 
+        self.post_final_move_distance_goal = 1.50  # 150 cm forward
+        self.post_final_move_speed = -0.2
+        self.x_init_post_final_move = 0.0
+        self.y_init_post_final_move = 0.0
+        self.post_final_move_initialized = False
 
-            #self.odom_callback
-            
-            
-            print(f"-------------------//////{math.degrees(self.yaw_now)}----------------------------")
-            print("-------------------------------------1---------------------------------------")
-            if Turn_counter < 2:
-                if math.degrees(self.yaw_now) < (Turn_counter * 91.0) + 85.0: # originally 85
-                    msg.angular.z = 0.5  # Turn left
-                    print("-------------------------------------2---------------------------------------")
-                else:
-                    loop_4_flag = 0
-                    loop_2_flag = 0
-                    loop_3_flag = 0
-                    loop_1_flag = 1
-                    Turn_counter += 1
-                    print("-------------------------------------3---------------------------------------")
+        self.post_final_turn_angle = math.pi/2     # 90° right turn
+        self.post_final_turn_speed = -0.5
+        self.yaw_init_post_final_turn = None
+        self.post_final_turn_initialized = False
 
+        self.post_final_move2_distance_goal = 0.55   # 55 cm forward
+        self.post_final_move2_speed = -0.2
+        self.x_init_post_final_move2 = 0.0
+        self.y_init_post_final_move2 = 0.0
+        self.post_final_move2_initialized = False
 
-            elif Turn_counter == 2 :
-                if math.degrees(self.yaw_now) > 0:
-                    msg.angular.z = 0.5  # Turn left
-                    print("-------------------------------------4---------------------------------------")
-                elif math.degrees(self.yaw_now) < -95.0: # was 93 changed to 95 
-                    msg.angular.z = 0.5  # Turn left
-                    print("-------------------------------------4.5---------------------------------------")
+        # return_turn1: 90° right turn.
+        self.new_turn1_speed = -0.5
+        self.new_turn1_angle = math.pi/2
+        self.yaw_init_new_turn1 = None
+        self.new_turn1_initialized = False
 
-                else:
-                    loop_4_flag = 0
-                    loop_2_flag = 0
-                    loop_3_flag = 0
-                    loop_1_flag = 1
-                    Turn_counter += 1
-                    print("-------------------------------------5---------------------------------------")
-            elif Turn_counter == 3:
-                if math.degrees(self.yaw_now) < 0:
-                    msg.angular.z = 0.5  # Turn left
-                    print("-------------------------------------6---------------------------------------")
-                else:
-                    #msg.linear.x = -0.20
-                    loop_4_flag = 0
-                    loop_2_flag = 0
-                    loop_3_flag = 0
-                    loop_1_flag = 1
-                    Turn_counter += 1
-                    print("-------------------------------------7---------------------------------------")
+        # new_move1: 50 cm forward.
+        self.new_move1_distance_goal = 0.50
+        self.new_move1_speed = -0.2
+        self.x_init_new_move1 = 0.0
+        self.y_init_new_move1 = 0.0
+        self.new_move1_initialized = False
 
+        # new_turn2: 90° right turn.
+        self.new_turn2_speed = -0.5
+        self.new_turn2_angle = math.pi/2
+        self.yaw_init_new_turn2 = None
+        self.new_turn2_initialized = False
 
-            print("-------------------------------------8---------------------------------------")
+        # new_move2: 10 cm forward.
+        self.new_move2_distance_goal = 0.10
+        self.new_move2_speed = -0.2
+        self.x_init_new_move2 = 0.0
+        self.y_init_new_move2 = 0.0
+        self.new_move2_initialized = False
 
+        # new_turn3: 90° left turn.
+        self.new_turn3_speed = 0.5
+        self.new_turn3_angle = math.pi/2
+        self.yaw_init_new_turn3 = None
+        self.new_turn3_initialized = False
 
+        # new_move3: 50 cm forward.
+        self.new_move3_distance_goal = 0.50
+        self.new_move3_speed = -0.2
+        self.x_init_new_move3 = 0.0
+        self.y_init_new_move3 = 0.0
+        self.new_move3_initialized = False
 
+        # new_turn4: 90° right turn.
+        self.new_turn4_speed = -0.5
+        self.new_turn4_angle = math.pi/2
+        self.yaw_init_new_turn4 = None
+        self.new_turn4_initialized = False
 
+        # new_move4: 60 cm forward.
+        self.new_move4_distance_goal = 0.70
+        self.new_move4_speed = -0.2
+        self.x_init_new_move4 = 0.0
+        self.y_init_new_move4 = 0.0
+        self.new_move4_initialized = False
 
+        # new_turn5: 90° right turn.
+        self.new_turn5_speed = -0.5
+        self.new_turn5_angle = math.pi/2
+        self.yaw_init_new_turn5 = None
+        self.new_turn5_initialized = False
 
-            # if timer_counter < 16:
-
-            #     msg.linear.x = 0.0 # //double(rand())/double(RAND_MAX); //fun
-            #     msg.angular.z = 1.0 # //2*double(rand())/double(RAND_MAX) - 1; //fun
-            #     timer_counter += 1
-            # elif timer_counter >= 16:
-            #     if wait_after_tun < 5:
-            #         msg.linear.x = 0.0 # //double(rand())/double(RAND_MAX); //fun
-            #         msg.angular.z = 0.0 # //2*double(rand())/double(RAND_MAX) - 1; //fun    
-            #         wait_after_tun += 1
-            #     else:
-            #         wait_after_tun = 0     
-            #         msg.linear.x = self.x_vel# //double(rand())/double(RAND_MAX); //fun
-            #         msg.angular.z = 0.0 # //2*double(rand())/double(RAND_MAX) - 1; //fun
-            #         loop_4_flag = 0
-            #         loop_2_flag = 0
-            #         loop_3_flag = 0
-            #         loop_1_flag = 1
-            #         Turn_counter += 1
-            #         timer_counter = 0
-            # msg.angular.z = 1.0
-            # if laser_ranges_min and laser_ranges_min >= 0.5:
-            #     msg.angular.z = 1.0
-            # elif laser_ranges_min and laser_ranges_min < 0.5:
-            #     msg.angular.z = 0.8
-            #     loop_4_flag = 0
-            #     loop_2_flag = 0
-            #     loop_3_flag = 0
-            #     loop_1_flag = 1
-            #     Turn_counter+= 1
-
-                
-
-
-      
-
-        
-
-
-            
-            # now wait for the box to disapear
-            
-  
-        # elif laser_ranges_min and laser_ranges_min > 0.5:
-        #         msg.angular.z = 1.0
-        #         msg.linear.x = 0.0
-
-        
-
-        
-
-        # if laser_ranges_min and laser_ranges_min < 0.5:
-        #     msg.linear.x = self.x_vel
-        # elif laser_ranges_min and laser_ranges_min > 0.5:
-        #     msg.angular.z = 1.0
-
-        #original
-        # if laser_ranges_min and laser_ranges_min > 0.5:
-        #     msg.linear.x = self.x_vel
-        # elif laser_ranges_min and laser_ranges_min < 0.5:
-        #     msg.angular.z = 1.0
-
-        self.pub_vel.publish(msg)
-        self.get_logger().info("Sent: " + str(msg))      
-
-    def timer_callback(self):
-        """Timer callback for 10Hz control loop"""
-
-        #self.get_logger().info(f'Timer hit')
-
-        #self.control_example_odom()
-        self.control_example_lidar()  
+        # new_move5: 100 cm forward.
+        self.new_move5_distance_goal = 1.20
+        self.new_move5_speed = -0.2
+        self.x_init_new_move5 = 0.0
+        self.y_init_new_move5 = 0.0
+        self.new_move5_initialized = False
 
     def odom_callback(self, msg):
-            """Callback on 'odom' subscription"""
-            # Extract position
-            self.x_now = msg.pose.pose.position.x
-            self.y_now = msg.pose.pose.position.y
+        self.x_now = msg.pose.pose.position.x
+        self.y_now = msg.pose.pose.position.y
+        orientation_q = msg.pose.pose.orientation
+        _, _, yaw = euler_from_quaternion([orientation_q.x, orientation_q.y, orientation_q.z, orientation_q.w])
+        self.yaw_now = yaw
 
-            # Extract orientation quaternion
-            orientation_q = msg.pose.pose.orientation
-            orientation_list = [orientation_q.x, orientation_q.y, orientation_q.z, orientation_q.w]
+        if not self.initialized and self.mode == "go_straight":
+            self.x_init = self.x_now
+            self.y_init = self.y_now
+            self.initialized = True
+            self.get_logger().info("Initial position set for go_straight.")
 
-            # Convert quaternion to Euler angles
-            (roll, pitch, yaw) = euler_from_quaternion(orientation_list)
+        if self.mode == "turn" and self.yaw_init_turn is None:
+            self.yaw_init_turn = self.yaw_now
+            self.get_logger().info("Initial yaw set for turn.")
 
-            self.yaw_now = yaw  # Add this line to store yaw as a class variable
-            # Print the yaw (heading angle in radians)
-            self.get_logger().info(f"Current Yaw (Radians): {yaw}")
-            self.get_logger().info(f"Current Yaw (Degrees): {math.degrees(yaw)}")
+        if self.mode == "small_forward" and not self.small_move_initialized:
+            self.x_init_small_move = self.x_now
+            self.y_init_small_move = self.y_now
+            self.small_move_initialized = True
+            self.get_logger().info("Initial position set for small_forward.")
 
+        if self.mode == "final_move" and not self.final_move_initialized:
+            self.x_init_final_move = self.x_now
+            self.y_init_final_move = self.y_now
+            self.final_move_initialized = True
+            self.get_logger().info("Initial position set for final_move.")
 
+        if self.mode == "final_turn" and self.yaw_init_final_turn is None:
+            self.yaw_init_final_turn = self.yaw_now
+            self.get_logger().info("Initial yaw set for final_turn.")
 
-    def range_callback(self, msg):
-        """Callback on 'range' subscription"""
-        #self.get_logger().info('Scan Data: "%s"' % msg)
-        #self.get_logger().info('Scan Data: "%s"' % msg.angle_increment)
+        if self.mode == "extra_first_move" and not self.extra_move_initialized:
+            self.x_init_extra = self.x_now
+            self.y_init_extra = self.y_now
+            self.extra_move_initialized = True
+            self.get_logger().info("Initial position set for extra_first_move.")
 
-        anglestep = msg.angle_increment
-        self.minrange = msg.range_min
-        maxrange = msg.range_max
-        ranges = msg.ranges[1:]
+        if self.mode == "extra_turn" and self.yaw_init_extra_turn is None:
+            self.yaw_init_extra_turn = self.yaw_now
+            self.get_logger().info("Initial yaw set for extra_turn.")
 
-        self.laser_range = max(ranges[0:5])
-       # self.get_logger().info('Scan Data: "%d"' % len(ranges))
+        if self.mode == "extra_second_move" and not self.extra_move2_initialized:
+            self.x_init_extra2 = self.x_now
+            self.y_init_extra2 = self.y_now
+            self.extra_move2_initialized = True
+            self.get_logger().info("Initial position set for extra_second_move.")
 
-        self.ldi.process_laser_msg(msg)
+        if self.mode == "final_extra_turn1" and self.yaw_init_final_extra_turn1 is None:
+            self.yaw_init_final_extra_turn1 = self.yaw_now
+            self.get_logger().info("Initial yaw set for final_extra_turn1.")
 
-    def destroy_node(self):
+        if self.mode == "final_extra_turn2" and self.yaw_init_final_extra_turn2 is None:
+            self.yaw_init_final_extra_turn2 = self.yaw_now
+            self.get_logger().info("Initial yaw set for final_extra_turn2.")
+
+        if self.mode == "post_final_move" and not self.post_final_move_initialized:
+            self.x_init_post_final_move = self.x_now
+            self.y_init_post_final_move = self.y_now
+            self.post_final_move_initialized = True
+            self.get_logger().info("Initial position set for post_final_move.")
+
+        if self.mode == "post_final_turn" and self.yaw_init_post_final_turn is None:
+            self.yaw_init_post_final_turn = self.yaw_now
+            self.get_logger().info("Initial yaw set for post_final_turn.")
+
+        if self.mode == "post_final_move2" and not self.post_final_move2_initialized:
+            self.x_init_post_final_move2 = self.x_now
+            self.y_init_post_final_move2 = self.y_now
+            self.post_final_move2_initialized = True
+            self.get_logger().info("Initial position set for post_final_move2.")
+
+        if self.mode == "new_turn1" and self.yaw_init_new_turn1 is None:
+            self.yaw_init_new_turn1 = self.yaw_now
+            self.get_logger().info("Initial yaw set for new_turn1.")
+
+        if self.mode == "new_move1" and not self.new_move1_initialized:
+            self.x_init_new_move1 = self.x_now
+            self.y_init_new_move1 = self.y_now
+            self.new_move1_initialized = True
+            self.get_logger().info("Initial position set for new_move1.")
+
+        if self.mode == "new_turn2" and self.yaw_init_new_turn2 is None:
+            self.yaw_init_new_turn2 = self.yaw_now
+            self.get_logger().info("Initial yaw set for new_turn2.")
+
+        if self.mode == "new_move2" and not self.new_move2_initialized:
+            self.x_init_new_move2 = self.x_now
+            self.y_init_new_move2 = self.y_now
+            self.new_move2_initialized = True
+            self.get_logger().info("Initial position set for new_move2.")
+
+        if self.mode == "new_turn3" and self.yaw_init_new_turn3 is None:
+            self.yaw_init_new_turn3 = self.yaw_now
+            self.get_logger().info("Initial yaw set for new_turn3.")
+
+        if self.mode == "new_move3" and not self.new_move3_initialized:
+            self.x_init_new_move3 = self.x_now
+            self.y_init_new_move3 = self.y_now
+            self.new_move3_initialized = True
+            self.get_logger().info("Initial position set for new_move3.")
+
+        if self.mode == "new_turn4" and self.yaw_init_new_turn4 is None:
+            self.yaw_init_new_turn4 = self.yaw_now
+            self.get_logger().info("Initial yaw set for new_turn4.")
+
+        if self.mode == "new_move4" and not self.new_move4_initialized:
+            self.x_init_new_move4 = self.x_now
+            self.y_init_new_move4 = self.y_now
+            self.new_move4_initialized = True
+            self.get_logger().info("Initial position set for new_move4.")
+
+        if self.mode == "new_turn5" and self.yaw_init_new_turn5 is None:
+            self.yaw_init_new_turn5 = self.yaw_now
+            self.get_logger().info("Initial yaw set for new_turn5.")
+
+        if self.mode == "new_move5" and not self.new_move5_initialized:
+            self.x_init_new_move5 = self.x_now
+            self.y_init_new_move5 = self.y_now
+            self.new_move5_initialized = True
+            self.get_logger().info("Initial position set for new_move5.")
+
+        self.get_logger().debug(f"Current yaw: {math.degrees(yaw):.2f}°")
+
+    def timer_callback(self):
+        if not self.initialized:
+            return
+
         msg = Twist()
+
+        # ----- Existing sequence -----
+        if self.mode == "go_straight":
+            dx = self.x_now - self.x_init
+            dy = self.y_now - self.y_init
+            distance = math.sqrt(dx*dx + dy*dy)
+            self.get_logger().info(f"Distance (go_straight): {distance:.2f} m")
+            if distance < self.distance_goal:
+                msg.linear.x = self.forward_speed
+                msg.angular.z = 0.0
+            else:
+                msg.linear.x = 0.0; msg.angular.z = 0.0
+                self.pub_vel.publish(msg)
+                self.get_logger().info("Completed 105 cm forward. Transitioning to turn.")
+                self.yaw_init_turn = self.yaw_now
+                self.mode = "turn"
+                return
+
+        elif self.mode == "turn":
+            relative_rotation = normalize_angle(self.yaw_now - self.yaw_init_turn)
+            self.get_logger().info(f"Turn rotation: {math.degrees(relative_rotation):.2f}°")
+            if relative_rotation <= -self.turn_angle:
+                msg.linear.x = 0.0; msg.angular.z = 0.0
+                self.pub_vel.publish(msg)
+                self.get_logger().info("Completed 90° right turn. Transitioning to reverse.")
+                self.mode = "reverse"
+                self.reverse_initialized = False
+                return
+            else:
+                msg.linear.x = 0.0; msg.angular.z = self.turn_speed
+
+        elif self.mode == "reverse":
+            if not self.reverse_initialized:
+                self.x_init_reverse = self.x_now; self.y_init_reverse = self.y_now
+                self.reverse_initialized = True
+                self.get_logger().info("Reverse starting position set.")
+            dx = self.x_now - self.x_init_reverse; dy = self.y_now - self.y_init_reverse
+            reverse_traveled = math.sqrt(dx*dx + dy*dy)
+            self.get_logger().info(f"Distance (reverse): {reverse_traveled:.2f} m")
+            if reverse_traveled < self.reverse_distance:
+                msg.linear.x = self.reverse_speed; msg.angular.z = 0.0
+            else:
+                msg.linear.x = 0.0; msg.angular.z = 0.0
+                self.pub_vel.publish(msg)
+                self.get_logger().info("Completed 55 cm reverse. Transitioning to pause.")
+                self.mode = "pause"; self.pause_counter = 0
+                return
+
+        elif self.mode == "pause":
+            msg.linear.x = 0.0; msg.angular.z = 0.0
+            self.pause_counter += 1
+            self.get_logger().info(f"Pausing... ({self.pause_counter}/{self.pause_duration})")
+            if self.pause_counter >= self.pause_duration:
+                self.mode = "small_forward"; self.small_move_initialized = False
+                return
+
+        elif self.mode == "small_forward":
+            if not self.small_move_initialized:
+                self.x_init_small_move = self.x_now; self.y_init_small_move = self.y_now
+                self.small_move_initialized = True; self.get_logger().info("Small forward move starting position set.")
+            dx = self.x_now - self.x_init_small_move; dy = self.y_now - self.y_init_small_move
+            small_distance = math.sqrt(dx*dx + dy*dy)
+            self.get_logger().info(f"Distance (small_forward): {small_distance:.2f} m")
+            if small_distance < self.small_distance_goal:
+                msg.linear.x = self.small_forward_speed; msg.angular.z = 0.0
+            else:
+                msg.linear.x = 0.0; msg.angular.z = 0.0
+                self.pub_vel.publish(msg)
+                self.get_logger().info("Completed 5 cm forward move. Transitioning to small_turn.")
+                self.mode = "small_turn"; self.small_turn_initialized = False
+                return
+
+        elif self.mode == "small_turn":
+            if not self.small_turn_initialized:
+                self.yaw_init_small_turn = self.yaw_now; self.small_turn_initialized = True
+                self.get_logger().info("Small turn starting: initial yaw recorded.")
+            relative_small_turn = normalize_angle(self.yaw_now - self.yaw_init_small_turn)
+            self.get_logger().info(f"Rotation (small_turn): {math.degrees(relative_small_turn):.2f}°")
+            if relative_small_turn >= self.small_turn_angle:
+                msg.linear.x = 0.0; msg.angular.z = 0.0
+                self.pub_vel.publish(msg)
+                self.get_logger().info("Completed 90° left turn. Transitioning to final_move.")
+                self.mode = "final_move"; self.final_move_initialized = False
+                return
+            else:
+                msg.linear.x = 0.0; msg.angular.z = self.small_turn_speed
+
+        elif self.mode == "final_move":
+            if not self.final_move_initialized:
+                self.x_init_final_move = self.x_now; self.y_init_final_move = self.y_now
+                self.final_move_initialized = True; self.get_logger().info("Final move starting position set.")
+            dx = self.x_now - self.x_init_final_move; dy = self.y_now - self.y_init_final_move
+            final_distance = math.sqrt(dx*dx + dy*dy)
+            self.get_logger().info(f"Distance (final_move): {final_distance:.2f} m")
+            if final_distance < self.final_distance_goal:
+                msg.linear.x = self.final_forward_speed; msg.angular.z = 0.0
+            else:
+                msg.linear.x = 0.0; msg.angular.z = 0.0
+                self.pub_vel.publish(msg)
+                self.get_logger().info("Completed 40 cm forward move. Transitioning to final_turn.")
+                self.mode = "final_turn"; self.final_turn_initialized = False
+                return
+
+        elif self.mode == "final_turn":
+            if not self.final_turn_initialized:
+                self.yaw_init_final_turn = self.yaw_now; self.final_turn_initialized = True
+                self.get_logger().info("Final turn starting: initial yaw recorded.")
+            relative_final_turn = normalize_angle(self.yaw_now - self.yaw_init_final_turn)
+            self.get_logger().info(f"Rotation (final_turn): {math.degrees(relative_final_turn):.2f}°")
+            if relative_final_turn >= self.final_turn_angle:
+                msg.linear.x = 0.0; msg.angular.z = 0.0
+                self.pub_vel.publish(msg)
+                self.get_logger().info("Completed 90° left turn. Transitioning to extra_first_move.")
+                self.mode = "extra_first_move"; self.extra_move_initialized = False
+                return
+            else:
+                msg.linear.x = 0.0; msg.angular.z = self.final_turn_speed
+
+        elif self.mode == "extra_first_move":
+            if not self.extra_move_initialized:
+                self.x_init_extra = self.x_now; self.y_init_extra = self.y_now
+                self.extra_move_initialized = True; self.get_logger().info("Extra first move starting position set.")
+            dx = self.x_now - self.x_init_extra; dy = self.y_now - self.y_init_extra
+            extra_distance = math.sqrt(dx*dx + dy*dy)
+            self.get_logger().info(f"Distance (extra_first_move): {extra_distance:.2f} m")
+            if extra_distance < self.extra_distance_goal:
+                msg.linear.x = self.extra_forward_speed; msg.angular.z = 0.0
+            else:
+                msg.linear.x = 0.0; msg.angular.z = 0.0
+                self.pub_vel.publish(msg)
+                self.get_logger().info("Completed extra first move (60 cm). Transitioning to extra_turn.")
+                self.mode = "extra_turn"; self.extra_turn_initialized = False
+                return
+
+        elif self.mode == "extra_turn":
+            if not self.extra_turn_initialized:
+                self.yaw_init_extra_turn = self.yaw_now; self.extra_turn_initialized = True
+                self.get_logger().info("Extra turn starting: initial yaw recorded.")
+            relative_extra_turn = normalize_angle(self.yaw_now - self.yaw_init_extra_turn)
+            self.get_logger().info(f"Rotation (extra_turn): {math.degrees(relative_extra_turn):.2f}°")
+            if relative_extra_turn <= -self.extra_turn_angle:
+                msg.linear.x = 0.0; msg.angular.z = 0.0
+                self.pub_vel.publish(msg)
+                self.get_logger().info("Completed extra 90° right turn. Transitioning to extra_second_move.")
+                self.mode = "extra_second_move"; self.extra_move2_initialized = False
+                return
+            else:
+                msg.linear.x = 0.0; msg.angular.z = self.extra_turn_speed
+
+        elif self.mode == "extra_second_move":
+            if not self.extra_move2_initialized:
+                self.x_init_extra2 = self.x_now; self.y_init_extra2 = self.y_now
+                self.extra_move2_initialized = True; self.get_logger().info("Extra second move starting position set.")
+            dx = self.x_now - self.x_init_extra2; dy = self.y_now - self.y_init_extra2
+            extra_distance2 = math.sqrt(dx*dx + dy*dy)
+            self.get_logger().info(f"Distance (extra_second_move): {extra_distance2:.2f} m")
+            if extra_distance2 < self.extra_distance_goal2:
+                msg.linear.x = self.extra_forward_speed2; msg.angular.z = 0.0
+            else:
+                msg.linear.x = 0.0; msg.angular.z = 0.0
+                self.pub_vel.publish(msg)
+                self.get_logger().info("Completed extra second move (60 cm). Transitioning to final_extra_turn1.")
+                self.mode = "final_extra_turn1"; self.final_extra_turn1_initialized = False
+                return
+
+        elif self.mode == "final_extra_turn1":
+            if not self.final_extra_turn1_initialized:
+                self.yaw_init_final_extra_turn1 = self.yaw_now; self.final_extra_turn1_initialized = True
+                self.get_logger().info("Final extra turn 1 starting: initial yaw recorded.")
+            relative_turn = normalize_angle(self.yaw_now - self.yaw_init_final_extra_turn1)
+            self.get_logger().info(f"Rotation (final_extra_turn1): {math.degrees(relative_turn):.2f}°")
+            if relative_turn >= self.final_extra_turn1_angle:
+                msg.linear.x = 0.0; msg.angular.z = 0.0
+                self.pub_vel.publish(msg)
+                self.get_logger().info("Completed final extra turn 1 (90°). Transitioning to final_extra_turn2.")
+                self.mode = "final_extra_turn2"; self.final_extra_turn2_initialized = False
+                return
+            else:
+                msg.linear.x = 0.0; msg.angular.z = self.final_extra_turn1_speed
+
+        elif self.mode == "final_extra_turn2":
+            if not self.final_extra_turn2_initialized:
+                self.yaw_init_final_extra_turn2 = self.yaw_now; self.final_extra_turn2_initialized = True
+                self.get_logger().info("Final extra turn 2 starting: initial yaw recorded.")
+            relative_turn = normalize_angle(self.yaw_now - self.yaw_init_final_extra_turn2)
+            self.get_logger().info(f"Rotation (final_extra_turn2): {math.degrees(relative_turn):.2f}°")
+            if relative_turn >= self.final_extra_turn2_angle:
+                msg.linear.x = 0.0; msg.angular.z = 0.0
+                self.pub_vel.publish(msg)
+                self.get_logger().info("Completed final extra turn 2 (90°). Transitioning to post_final_move.")
+                self.mode = "post_final_move"; self.post_final_move_initialized = False
+                return
+            else:
+                msg.linear.x = 0.0; msg.angular.z = self.final_extra_turn2_speed
+
+        elif self.mode == "post_final_move":
+            if not self.post_final_move_initialized:
+                self.x_init_post_final_move = self.x_now; self.y_init_post_final_move = self.y_now
+                self.post_final_move_initialized = True; self.get_logger().info("Post-final move starting position set.")
+            dx = self.x_now - self.x_init_post_final_move; dy = self.y_now - self.y_init_post_final_move
+            distance = math.sqrt(dx*dx + dy*dy)
+            self.get_logger().info(f"Distance (post_final_move): {distance:.2f} m")
+            if distance < self.post_final_move_distance_goal:
+                msg.linear.x = self.post_final_move_speed; msg.angular.z = 0.0
+            else:
+                msg.linear.x = 0.0; msg.angular.z = 0.0
+                self.pub_vel.publish(msg)
+                self.get_logger().info("Completed post-final move (150 cm). Transitioning to post_final_turn.")
+                self.mode = "post_final_turn"; self.post_final_turn_initialized = False
+                return
+
+        elif self.mode == "post_final_turn":
+            if not self.post_final_turn_initialized:
+                self.yaw_init_post_final_turn = self.yaw_now; self.post_final_turn_initialized = True
+                self.get_logger().info("Post-final turn starting: initial yaw recorded.")
+            relative_turn = normalize_angle(self.yaw_now - self.yaw_init_post_final_turn)
+            self.get_logger().info(f"Rotation (post_final_turn): {math.degrees(relative_turn):.2f}°")
+            if relative_turn <= -self.post_final_turn_angle:
+                msg.linear.x = 0.0; msg.angular.z = 0.0
+                self.pub_vel.publish(msg)
+                self.get_logger().info("Completed post-final turn (90° right). Transitioning to post_final_move2.")
+                self.mode = "post_final_move2"; self.post_final_move2_initialized = False
+                return
+            else:
+                msg.linear.x = 0.0; msg.angular.z = self.post_final_turn_speed
+
+        elif self.mode == "post_final_move2":
+            if not self.post_final_move2_initialized:
+                self.x_init_post_final_move2 = self.x_now; self.y_init_post_final_move2 = self.y_now
+                self.post_final_move2_initialized = True; self.get_logger().info("Post-final move 2 starting position set.")
+            dx = self.x_now - self.x_init_post_final_move2; dy = self.y_now - self.y_init_post_final_move2
+            distance = math.sqrt(dx*dx + dy*dy)
+            self.get_logger().info(f"Distance (post_final_move2): {distance:.2f} m")
+            if distance < self.post_final_move2_distance_goal:
+                msg.linear.x = self.post_final_move2_speed; msg.angular.z = 0.0
+            else:
+                msg.linear.x = 0.0; msg.angular.z = 0.0
+                self.pub_vel.publish(msg)
+                self.get_logger().info("Completed post-final move 2 (55 cm). Transitioning to new_turn1.")
+                self.mode = "new_turn1"; self.new_turn1_initialized = False
+                return
+
+        # ----- New additional sequence -----
+        elif self.mode == "new_turn1":
+            if not self.new_turn1_initialized:
+                self.yaw_init_new_turn1 = self.yaw_now
+                self.new_turn1_initialized = True
+                self.get_logger().info("New turn1 starting: initial yaw recorded.")
+            relative_new_turn1 = normalize_angle(self.yaw_now - self.yaw_init_new_turn1)
+            self.get_logger().info(f"Rotation (new_turn1): {math.degrees(relative_new_turn1):.2f}°")
+            if relative_new_turn1 <= -self.new_turn1_angle:
+                msg.linear.x = 0.0; msg.angular.z = 0.0
+                self.pub_vel.publish(msg)
+                self.get_logger().info("Completed new turn1 (90° right). Transitioning to new_move1.")
+                self.mode = "new_move1"; self.new_move1_initialized = False
+                return
+            else:
+                msg.linear.x = 0.0; msg.angular.z = self.new_turn1_speed
+
+        elif self.mode == "new_move1":
+            if not self.new_move1_initialized:
+                self.x_init_new_move1 = self.x_now
+                self.y_init_new_move1 = self.y_now
+                self.new_move1_initialized = True
+                self.get_logger().info("New move1 starting position set.")
+            dx = self.x_now - self.x_init_new_move1
+            dy = self.y_now - self.y_init_new_move1
+            distance = math.sqrt(dx*dx + dy*dy)
+            self.get_logger().info(f"Distance (new_move1): {distance:.2f} m")
+            if distance < self.new_move1_distance_goal:
+                msg.linear.x = self.new_move1_speed; msg.angular.z = 0.0
+            else:
+                msg.linear.x = 0.0; msg.angular.z = 0.0
+                self.pub_vel.publish(msg)
+                self.get_logger().info("Completed new move1 (50 cm). Transitioning to new_turn2.")
+                self.mode = "new_turn2"; self.new_turn2_initialized = False
+                return
+
+        elif self.mode == "new_turn2":
+            if not self.new_turn2_initialized:
+                self.yaw_init_new_turn2 = self.yaw_now
+                self.new_turn2_initialized = True
+                self.get_logger().info("New turn2 starting: initial yaw recorded.")
+            relative_new_turn2 = normalize_angle(self.yaw_now - self.yaw_init_new_turn2)
+            self.get_logger().info(f"Rotation (new_turn2): {math.degrees(relative_new_turn2):.2f}°")
+            if relative_new_turn2 <= -self.new_turn2_angle:
+                msg.linear.x = 0.0; msg.angular.z = 0.0
+                self.pub_vel.publish(msg)
+                self.get_logger().info("Completed new turn2 (90° right). Transitioning to new_move2.")
+                self.mode = "new_move2"; self.new_move2_initialized = False
+                return
+            else:
+                msg.linear.x = 0.0; msg.angular.z = self.new_turn2_speed
+
+        elif self.mode == "new_move2":
+            if not self.new_move2_initialized:
+                self.x_init_new_move2 = self.x_now
+                self.y_init_new_move2 = self.y_now
+                self.new_move2_initialized = True
+                self.get_logger().info("New move2 starting position set.")
+            dx = self.x_now - self.x_init_new_move2
+            dy = self.y_now - self.y_init_new_move2
+            distance = math.sqrt(dx*dx + dy*dy)
+            self.get_logger().info(f"Distance (new_move2): {distance:.2f} m")
+            if distance < self.new_move2_distance_goal:
+                msg.linear.x = self.new_move2_speed; msg.angular.z = 0.0
+            else:
+                msg.linear.x = 0.0; msg.angular.z = 0.0
+                self.pub_vel.publish(msg)
+                self.get_logger().info("Completed new move2 (10 cm). Transitioning to new_turn3.")
+                self.mode = "new_turn3"; self.new_turn3_initialized = False
+                return
+
+        elif self.mode == "new_turn3":
+            if not self.new_turn3_initialized:
+                self.yaw_init_new_turn3 = self.yaw_now
+                self.new_turn3_initialized = True
+                self.get_logger().info("New turn3 starting: initial yaw recorded.")
+            relative_new_turn3 = normalize_angle(self.yaw_now - self.yaw_init_new_turn3)
+            self.get_logger().info(f"Rotation (new_turn3): {math.degrees(relative_new_turn3):.2f}°")
+            if relative_new_turn3 >= self.new_turn3_angle:
+                msg.linear.x = 0.0; msg.angular.z = 0.0
+                self.pub_vel.publish(msg)
+                self.get_logger().info("Completed new turn3 (90° left). Transitioning to new_move3.")
+                self.mode = "new_move3"; self.new_move3_initialized = False
+                return
+            else:
+                msg.linear.x = 0.0; msg.angular.z = self.new_turn3_speed
+
+        elif self.mode == "new_move3":
+            if not self.new_move3_initialized:
+                self.x_init_new_move3 = self.x_now
+                self.y_init_new_move3 = self.y_now
+                self.new_move3_initialized = True
+                self.get_logger().info("New move3 starting position set.")
+            dx = self.x_now - self.x_init_new_move3
+            dy = self.y_now - self.y_init_new_move3
+            distance = math.sqrt(dx*dx + dy*dy)
+            self.get_logger().info(f"Distance (new_move3): {distance:.2f} m")
+            if distance < self.new_move3_distance_goal:
+                msg.linear.x = self.new_move3_speed; msg.angular.z = 0.0
+            else:
+                msg.linear.x = 0.0; msg.angular.z = 0.0
+                self.pub_vel.publish(msg)
+                self.get_logger().info("Completed new move3 (50 cm). Transitioning to new_turn4.")
+                self.mode = "new_turn4"; self.new_turn4_initialized = False
+                return
+
+        elif self.mode == "new_turn4":
+            if not self.new_turn4_initialized:
+                self.yaw_init_new_turn4 = self.yaw_now
+                self.new_turn4_initialized = True
+                self.get_logger().info("New turn4 starting: initial yaw recorded.")
+            relative_new_turn4 = normalize_angle(self.yaw_now - self.yaw_init_new_turn4)
+            self.get_logger().info(f"Rotation (new_turn4): {math.degrees(relative_new_turn4):.2f}°")
+            if relative_new_turn4 <= -self.new_turn4_angle:
+                msg.linear.x = 0.0; msg.angular.z = 0.0
+                self.pub_vel.publish(msg)
+                self.get_logger().info("Completed new turn4 (90° right). Transitioning to new_move4.")
+                self.mode = "new_move4"; self.new_move4_initialized = False
+                return
+            else:
+                msg.linear.x = 0.0; msg.angular.z = self.new_turn4_speed
+
+        elif self.mode == "new_move4":
+            if not self.new_move4_initialized:
+                self.x_init_new_move4 = self.x_now
+                self.y_init_new_move4 = self.y_now
+                self.new_move4_initialized = True
+                self.get_logger().info("New move4 starting position set.")
+            dx = self.x_now - self.x_init_new_move4
+            dy = self.y_now - self.y_init_new_move4
+            distance = math.sqrt(dx*dx + dy*dy)
+            self.get_logger().info(f"Distance (new_move4): {distance:.2f} m")
+            if distance < self.new_move4_distance_goal:
+                msg.linear.x = self.new_move4_speed; msg.angular.z = 0.0
+            else:
+                msg.linear.x = 0.0; msg.angular.z = 0.0
+                self.pub_vel.publish(msg)
+                self.get_logger().info("Completed new move4 (60 cm). Transitioning to new_turn5.")
+                self.mode = "new_turn5"; self.new_turn5_initialized = False
+                return
+
+        elif self.mode == "new_turn5":
+            if not self.new_turn5_initialized:
+                self.yaw_init_new_turn5 = self.yaw_now
+                self.new_turn5_initialized = True
+                self.get_logger().info("New turn5 starting: initial yaw recorded.")
+            relative_new_turn5 = normalize_angle(self.yaw_now - self.yaw_init_new_turn5)
+            self.get_logger().info(f"Rotation (new_turn5): {math.degrees(relative_new_turn5):.2f}°")
+            if relative_new_turn5 <= -self.new_turn5_angle:
+                msg.linear.x = 0.0; msg.angular.z = 0.0
+                self.pub_vel.publish(msg)
+                self.get_logger().info("Completed new turn5 (90° right). Transitioning to new_move5.")
+                self.mode = "new_move5"; self.new_move5_initialized = False
+                return
+            else:
+                msg.linear.x = 0.0; msg.angular.z = self.new_turn5_speed
+
+        elif self.mode == "new_move5":
+            if not self.new_move5_initialized:
+                self.x_init_new_move5 = self.x_now
+                self.y_init_new_move5 = self.y_now
+                self.new_move5_initialized = True
+                self.get_logger().info("New move5 starting position set.")
+            dx = self.x_now - self.x_init_new_move5
+            dy = self.y_now - self.y_init_new_move5
+            distance = math.sqrt(dx*dx + dy*dy)
+            self.get_logger().info(f"Distance (new_move5): {distance:.2f} m")
+            if distance < self.new_move5_distance_goal:
+                msg.linear.x = self.new_move5_speed; msg.angular.z = 0.0
+            else:
+                msg.linear.x = 0.0; msg.angular.z = 0.0
+                self.pub_vel.publish(msg)
+                self.get_logger().info("Completed new move5 (100 cm). Stopping robot.")
+                rclpy.shutdown()
+                return
+
         self.pub_vel.publish(msg)
-        super().destroy_node()
-        
 
 def main(args=None):
     rclpy.init(args=args)
-
-    navigate_square = NavigateSquare()
-
-    rclpy.spin(navigate_square)
-
-    # Destroy the node explicitly
-    # (optional - otherwise it will be done automatically
-    # when the garbage collector destroys the node object)
-    navigate_square.destroy_node()
-    rclpy.shutdown()
-
+    node = GoStraight()
+    try:
+        rclpy.spin(node)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        stop_msg = Twist()
+        node.pub_vel.publish(stop_msg)
+        node.destroy_node()
+        rclpy.shutdown()
 
 if __name__ == '__main__':
     main()
