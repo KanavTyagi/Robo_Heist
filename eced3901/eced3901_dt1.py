@@ -19,6 +19,7 @@ import math
 
 from geometry_msgs.msg import Twist
 from nav_msgs.msg import Odometry
+from sensor_msgs.msg import LaserScan
 
 def euler_from_quaternion(quaternion):
     x, y, z, w = quaternion
@@ -40,12 +41,77 @@ def normalize_angle(angle):
         angle += 2 * math.pi
     return angle
 
+class LidarProcessor:
+    """
+    Stores the most recent LaserScan; allows fetching an approximate
+    “left side” distance. (Similar to LaserDataInterface from your sample.)
+    """
+    def __init__(self, logger=None):
+        self.logger = logger
+        self.laser_msg = None  # store the latest LaserScan
+        self.left_dist = None  # store the last known distance on the left side
+
+    def get_logger(self):
+        return self.logger
+
+    def update_laser(self, msg: LaserScan):
+        """
+        Store the new LaserScan message. Then parse out an approximate
+        left distance from it. We assume 0 rad is forward, +1.57 rad is left.
+        """
+        self.laser_msg = msg
+        self.left_dist = self.extract_left_distance(msg)
+
+    def extract_left_distance(self, msg: LaserScan, target_angle=-math.pi/2, tolerance=math.radians(5)):
+        """
+        Find the minimum distance in a +/- 5° window around 90° to the left.
+        Return None if no valid data in that window. 
+        """
+        # Quick bounds checks
+        if msg.angle_min is None or msg.angle_increment is None:
+            return None
+        
+        angle_min = msg.angle_min
+        angle_inc = msg.angle_increment
+        num_points = len(msg.ranges)
+
+        # index for center (90°) 
+        # for example if 0 rad = front, then 90° is index = (pi/2 - angle_min)/angle_inc
+        center_i = int(round((target_angle - angle_min) / angle_inc))
+
+        if center_i < 0 or center_i >= num_points:
+            # Possibly the LIDAR doesn't cover that angle
+            return None
+
+        # window size in indices
+        window_size = int(round(tolerance / angle_inc))
+        start_i = max(0, center_i - window_size)
+        end_i   = min(num_points - 1, center_i + window_size)
+
+        sub_ranges = msg.ranges[start_i : end_i+1]
+        # filter out invalid or infinite
+        valid_sub = [r for r in sub_ranges if not math.isinf(r) and r > 0.0]
+
+        if not valid_sub:
+            return None
+
+        return min(valid_sub)
+
+    def left_blocked(self, threshold=0.30):
+        """
+        Return True if the left side is at or within <threshold> meters, else False.
+        If we have no data, treat as not blocked or do as you prefer.
+        """
+        if self.left_dist is None:
+            return False  # or True if you want to be conservative
+        return (self.left_dist <= threshold)
+
 class GoStraight(Node):
     """
     This node performs the following sequence:
       1. Drives straight for 105 cm.
       2. Turns 90° to the right.
-      3. Reverses for 55 cm.
+      3. Reverses for 51 cm.
       4. Pauses for a set duration.
       5. Moves forward for 5 cm.
       6. Turns 90° to the left.
@@ -53,7 +119,7 @@ class GoStraight(Node):
       8. Turns 90° to the left.
       9. Drives straight for 60 cm.
      10. Turns 90° to the right.
-     11. Drives straight for 60 cm.
+     11. Drives straight for 55 cm.
      12. Performs a 180° turn (broken into two 90° turns).
      13. Drives straight for 150 cm.
      14. Turns 90° to the right.
@@ -74,7 +140,22 @@ class GoStraight(Node):
         self.pub_vel = self.create_publisher(Twist, 'cmd_vel', 10)
         self.sub_odom = self.create_subscription(Odometry, 'odom', self.odom_callback, 10)
         self.timer = self.create_timer(0.1, self.timer_callback)
+        from rclpy.qos import QoSProfile, ReliabilityPolicy, HistoryPolicy
+        qos_profile = QoSProfile(
+            reliability=ReliabilityPolicy.BEST_EFFORT,
+            history=HistoryPolicy.KEEP_LAST,
+            depth=1
+        )
 
+        self.lidar_proc = LidarProcessor(logger=self.get_logger())
+        self.lidar_check_done = False  # Initially, we need to check LiDAR before movement starts
+
+        self.sub_lidar = self.create_subscription(
+            LaserScan,
+            'scan', 
+            self.lidar_callback, 
+            qos_profile
+        )
         # Overall state machine:
         # Existing states:
         # "go_straight" -> "turn" -> "reverse" -> "pause" ->
@@ -104,7 +185,7 @@ class GoStraight(Node):
         self.turn_angle = math.pi/2
         self.yaw_init_turn = None
 
-        self.reverse_distance = 0.55   # 55 cm reverse
+        self.reverse_distance = 0.51   # 51 cm reverse
         self.reverse_speed = 0.2
         self.reverse_initialized = False
         self.x_init_reverse = 0.0
@@ -135,7 +216,7 @@ class GoStraight(Node):
         self.yaw_init_final_turn = None
         self.final_turn_initialized = False
 
-        self.extra_distance_goal = 0.60      # 60 cm forward
+        self.extra_distance_goal = 0.63      # 63 cm forward
         self.extra_forward_speed = -0.2
         self.x_init_extra = 0.0
         self.y_init_extra = 0.0
@@ -146,7 +227,7 @@ class GoStraight(Node):
         self.yaw_init_extra_turn = None
         self.extra_turn_initialized = False
 
-        self.extra_distance_goal2 = 0.60      # 60 cm forward
+        self.extra_distance_goal2 = 0.52     # 52 cm forward
         self.extra_forward_speed2 = -0.2
         self.x_init_extra2 = 0.0
         self.y_init_extra2 = 0.0
@@ -224,8 +305,8 @@ class GoStraight(Node):
         self.yaw_init_new_turn4 = None
         self.new_turn4_initialized = False
 
-        # new_move4: 60 cm forward.
-        self.new_move4_distance_goal = 0.70
+        # new_move4: 80 cm forward.
+        self.new_move4_distance_goal = 0.80
         self.new_move4_speed = -0.2
         self.x_init_new_move4 = 0.0
         self.y_init_new_move4 = 0.0
@@ -237,12 +318,18 @@ class GoStraight(Node):
         self.yaw_init_new_turn5 = None
         self.new_turn5_initialized = False
 
-        # new_move5: 100 cm forward.
-        self.new_move5_distance_goal = 1.20
+        # new_move5: 150 cm forward.
+        self.new_move5_distance_goal = 1.50
         self.new_move5_speed = -0.2
         self.x_init_new_move5 = 0.0
         self.y_init_new_move5 = 0.0
         self.new_move5_initialized = False
+
+    def lidar_callback(self, msg: LaserScan):
+        """Process LiDAR data only if initial check is not done."""
+        if not self.lidar_check_done:
+            self.lidar_proc.update_laser(msg)
+
 
     def odom_callback(self, msg):
         self.x_now = msg.pose.pose.position.x
@@ -370,6 +457,18 @@ class GoStraight(Node):
         self.get_logger().debug(f"Current yaw: {math.degrees(yaw):.2f}°")
 
     def timer_callback(self):
+        # If we haven't checked the LiDAR yet, wait for the left side to be clear
+        if not self.lidar_check_done:
+            if self.lidar_proc.left_blocked(threshold=0.30):
+                stop_msg = Twist()
+                self.pub_vel.publish(stop_msg)
+                self.get_logger().info("Waiting... Obstacle ≤30 cm on left side.")
+                return
+            else:
+                self.lidar_check_done = True  # Mark LiDAR check as done
+                self.get_logger().info("Left side is clear. Proceeding with odometry-based movement.")
+
+        # Now we ignore the LiDAR and proceed with odometry movements
         if not self.initialized:
             return
 
