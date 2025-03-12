@@ -7,8 +7,6 @@ import time
 
 from geometry_msgs.msg import Twist
 from nav_msgs.msg import Odometry
-from sensor_msgs.msg import LaserScan
-from rclpy.qos import QoSProfile, ReliabilityPolicy, HistoryPolicy
 
 def degrees_to_radians(deg):
     return math.radians(deg)
@@ -31,37 +29,13 @@ class RobotMovement(Node):
 
     def __init__(self):
         super().__init__('robot_movement')
-
-        # ------------------- Publishers/Subscribers -------------------
         self.pub_vel = self.create_publisher(Twist, 'cmd_vel', 10)
         self.sub_odom = self.create_subscription(Odometry, 'odom', self.odom_callback, 10)
-
-        # Create a BEST_EFFORT QoS for LiDAR to match typical laser publishers
-        qos_profile = QoSProfile(
-            reliability=ReliabilityPolicy.BEST_EFFORT,
-            history=HistoryPolicy.KEEP_LAST,
-            depth=1
-        )
-        self.sub_lidar = self.create_subscription(
-            LaserScan, 
-            'scan', 
-            self.lidar_callback, 
-            qos_profile
-        )
-
-        # Timer: runs every 0.1 s
         self.timer = self.create_timer(0.1, self.timer_callback)
 
-        # ------------------- Mode Management -------------------
         self.mode = "move_1"
         self.initialized = False
 
-        # ------------------- LiDAR Logic -------------------
-        # We'll prevent movement until the LiDAR says no obstacle is within 15 cm.
-        self.obstacle_detected = True       # Start "True" => blocked
-        self.lidar_check_done = False       # Once we start moving, ignore LiDAR
-
-        # ------------------- Odometry Data -------------------
         self.x_now = 0.0
         self.y_now = 0.0
         self.yaw_now = 0.0
@@ -70,119 +44,56 @@ class RobotMovement(Node):
         self.move_speeds = -0.2  
         self.turn_speeds = 0.5
 
-
         # Movement distances
         self.move_distances = {
-            "move_1": 1.0,   # 100 cm forward
-            "reverse_1": 0.10,  # 10 cm reverse
-            "move_2": 0.05,   # 5 cm forward
-            "move_3": 0.40,   # 40 cm forward
-            "move_4": 0.67,   # 67 cm forward
-            "move_5": 0.32,   # 32 cm forward
-            "move_6": 1.42,   # 142 cm forward
-            "move_7": 0.46,   # 46 cm forward
-            "move_8": 0.10,   # 10 cm forward
-            "move_9": 0.50,   # 50 cm forward
-            "move_10": 0.90,  # 90 cm forward
-            "move_11": 0.65,   # 65 cm forward
-            "move_12": 1.50,  # 150 cm forward
-
+            "move_1": 0.13,   # 13 cm forward
+            "move_2": 1.00,   # 100 cm forward
+            "move_3": 0.50,   # 50 cm forward
+            "reverse_1": 0.20,  # 20 cm reverse
+            "move_4": 0.25,   # 25 cm forward
+            "move_5": 0.22,   # 22 cm forward
+            "reverse_2": 0.20,  # 20 cm reverse
+            "move_6": 0.54,   # 54 cm forward
+            "move_7": 0.18,   # 18 cm forward
+            "reverse_3": 1.00  # 100 cm reverse
         }
 
         # Turn angles (in degrees)
         self.turn_angles = {
-            "turn_1": -80,   # Right
-            "turn_2": 80,  # Left
-            "turn_3": 80,  # Left
-            "turn_4": -80,   # Right
-            "turn_5": 175,  # Around
-            "turn_6": -80,    # Right
-            "turn_7": -80,    # Right
-            "turn_8": -80,    # Right
-            "turn_9": 80,    # Left
-            "turn_10": -80,    # Right
-            "turn_11": -80    # Right
+            "turn_1": 80,  # Left
+            "turn_2": -80, # Right
+            "turn_3": -80, # Right
+            "turn_4": 80,  # Left
+            "turn_5": -80, # Right
+            "turn_6": 80   # Left
         }
 
-        # Pause times (seconds)
         self.pause_times = {
-            "pause_1": 2,
-            "pause_2": 5,
+            "pause_1": 5,  # 5 seconds
+            "pause_2": 5,  # 5 seconds
+            "pause_3": 5   # 5 seconds
         }
 
-        # Initial positions/orientations for each mode
         self.init_x = 0.0
         self.init_y = 0.0
         self.init_yaw = None
 
-
-    # ---------------------- LiDAR Callback ----------------------
-    def lidar_callback(self, msg: LaserScan):
-        """
-        Only checks LiDAR BEFORE movement begins.
-        If an obstacle is within 15 cm => "obstacle_detected" = True => robot won't move.
-        Once movement starts, "lidar_check_done = True" => stop checking.
-        """
-        if self.lidar_check_done:
-            return  # We've started moving, ignore LiDAR now
-
-        valid_ranges = [r for r in msg.ranges if r > 0.01 and r < float('inf')]
-        if not valid_ranges:
-            self.get_logger().warn("No valid LiDAR data => assuming obstacle. Waiting.")
-            self.obstacle_detected = True
-            return
-
-        min_dist = min(valid_ranges)
-        if min_dist < 0.20:
-            self.obstacle_detected = True
-            self.get_logger().info(f"Obstacle at {min_dist:.2f} m => WAITING")
-        else:
-            self.obstacle_detected = False
-            self.get_logger().info("LiDAR clear => Ready to move.")
-
-
-    # ---------------------- Odometry Callback ----------------------
     def odom_callback(self, msg):
         self.x_now = msg.pose.pose.position.x
         self.y_now = msg.pose.pose.position.y
         orientation_q = msg.pose.pose.orientation
-        self.yaw_now = euler_from_quaternion([
-            orientation_q.x, 
-            orientation_q.y,
-            orientation_q.z, 
-            orientation_q.w
-        ])
+        self.yaw_now = euler_from_quaternion([orientation_q.x, orientation_q.y, orientation_q.z, orientation_q.w])
 
         if not self.initialized:
             self.init_x = self.x_now
             self.init_y = self.y_now
             self.initialized = True
-            self.get_logger().info(f"Starting movement => {self.mode}")
+            self.get_logger().info(f"Starting movement: {self.mode}")
 
-    # ---------------------- Main Control Loop ----------------------
     def timer_callback(self):
-        """
-        If LiDAR sees an obstacle (and we haven't started yet),
-        we hold still. Otherwise, proceed with the original logic.
-        """
         msg = Twist()
 
-        # 1) LiDAR check BEFORE movement
-        if not self.lidar_check_done:
-            if self.obstacle_detected:
-                # Still blocked => STOP
-                msg.linear.x = 0.0
-                msg.angular.z = 0.0
-                self.pub_vel.publish(msg)
-                return
-            else:
-                # Clear => No more LiDAR checks for the entire routine
-                self.lidar_check_done = True
-                self.get_logger().info("Obstacle check done => proceeding movement.")
-
-        # 2) Original code logic once movement begins
         if "move" in self.mode or "reverse" in self.mode:
-            # If needed, set init_x / init_y for distance measurement
             if self.init_x is None:
                 self.init_x = self.x_now
                 self.init_y = self.y_now
@@ -190,16 +101,12 @@ class RobotMovement(Node):
             dx = self.x_now - self.init_x
             dy = self.y_now - self.init_y
             distance_traveled = math.sqrt(dx**2 + dy**2)
+
             self.get_logger().info(f"Distance ({self.mode}): {distance_traveled:.2f} m")
 
             if distance_traveled < self.move_distances[self.mode]:
-                # Decide forward or backward
-                if "reverse" in self.mode:
-                    msg.linear.x = -self.move_speeds  # reversing
-                else:
-                    msg.linear.x = self.move_speeds
+                msg.linear.x = self.move_speeds if "reverse" not in self.mode else -self.move_speeds
             else:
-                # Done => stop => next mode
                 msg.linear.x = 0.0
                 self.init_x = None
                 self.switch_mode()
@@ -211,6 +118,7 @@ class RobotMovement(Node):
 
             relative_rotation = normalize_angle(self.yaw_now - self.init_yaw)
             target_angle = degrees_to_radians(self.turn_angles[self.mode])
+
             self.get_logger().info(f"Rotation ({self.mode}): {math.degrees(relative_rotation):.2f}°")
 
             if abs(relative_rotation) < abs(target_angle):
@@ -222,44 +130,46 @@ class RobotMovement(Node):
                 return
 
         elif "pause" in self.mode:
-            # Same logic as original
             if not hasattr(self, 'pause_counter'):
-                self.pause_counter = 0
+                self.pause_counter = 0  # Initialize counter
 
             msg.linear.x = 0.0
             msg.angular.z = 0.0
             self.pub_vel.publish(msg)
 
-            # Wait "pause_times[self.mode]" seconds => with 0.1 s timer => multiply by 10
-            if self.pause_counter < (self.pause_times[self.mode] * 10):
+            if self.pause_counter < (self.pause_times[self.mode] * 10):  # Assuming timer_callback runs every 0.1s
                 self.pause_counter += 1
             else:
-                self.pause_counter = 0
+                self.pause_counter = 0  # Reset counter
                 self.switch_mode()
             return
 
         self.pub_vel.publish(msg)
 
-    # ---------------------- Switch Mode Logic ----------------------
     def switch_mode(self):
         mode_sequence = [
-            "move_1", "turn_1", "reverse_1", "pause_1", "move_2", "turn_2", "move_3", "turn_3", "move_4", "turn_4",
-             "move_5", "turn_5", "move_6", "turn_6", "move_7", "pause_2", "turn_7", "move_8", "turn_8", "move_9", "turn_9", "move_10", "turn_10",
-              "move_11", "turn_11", "move_12"
+            "move_1", "turn_1", "move_2", "turn_2", "move_3", "pause_1", "reverse_1", "turn_3", "move_4",
+            "turn_4", "move_5", "pause_2", "reverse_2", "turn_5", "move_6", "turn_6", "move_7", "pause_3", "reverse_3"
         ]
 
         current_index = mode_sequence.index(self.mode)
         if current_index < len(mode_sequence) - 1:
             next_mode = mode_sequence[current_index + 1]
-            self.get_logger().info(f"Transition => {self.mode} => {next_mode}")
+            self.get_logger().info(f"Transitioning from {self.mode} to {next_mode}")
             self.mode = next_mode
         else:
-            self.get_logger().info("Final movement complete => stopping robot.")
+            self.get_logger().info("Final movement complete. Stopping robot.")
+
+            # Stop movement
             stop_msg = Twist()
             stop_msg.linear.x = 0.0
             stop_msg.angular.z = 0.0
             self.pub_vel.publish(stop_msg)
+
+            # Give time for the stop command to take effect
             time.sleep(1)
+
+            # Shutdown the node
             rclpy.shutdown()
 
 def main(args=None):
@@ -270,7 +180,6 @@ def main(args=None):
     except KeyboardInterrupt:
         pass
     finally:
-        # Stop on shutdown
         stop_msg = Twist()
         node.pub_vel.publish(stop_msg)
         node.destroy_node()
