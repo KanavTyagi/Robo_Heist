@@ -41,41 +41,35 @@ class RobotMovement(Node):
         self.yaw_now = 0.0
 
         # --- Movement and Turn Parameters ---
-        self.move_speeds = -0.2  
+        self.move_speeds = 0.1   # FIXED: This is negative already (so no need to negate)
         self.turn_speeds = 0.5
 
         # Movement distances
         self.move_distances = {
-            "move_1": 0.13,   # 13 cm forward
-            "move_2": 1.00,   # 100 cm forward
-            "move_3": 0.50,   # 50 cm forward
-            "reverse_1": 0.20,  # 20 cm reverse
-            "move_4": 0.25,   # 25 cm forward
-            "move_5": 0.22,   # 22 cm forward
-            "reverse_2": 0.20,  # 20 cm reverse
-            "move_6": 0.54,   # 54 cm forward
-            "move_7": 0.18,   # 18 cm forward
-            "reverse_3": 1.00  # 100 cm reverse
+            "move_1": 0.15,  # 15 cm forward
+            "reverse_1": 0.10,  # 10 cm backward
+            "reverse_2": 0.38,  # 38 cm backward
+            "reverse_3": 0.42,  # 42 cm backward
+            "move_2": 0.50,  # 50 cm backward
+
         }
 
         # Turn angles (in degrees)
         self.turn_angles = {
             "turn_1": 80,  # Left
-            "turn_2": -80, # Right
-            "turn_3": -80, # Right
-            "turn_4": 80,  # Left
-            "turn_5": -80, # Right
-            "turn_6": 80   # Left
+            "turn_2": 80,  # Left
+            "turn_3": 30,  # Left
+            "turn_4": -60,  # Right
+            "turn_5": 15,  # Left
         }
 
         self.pause_times = {
-            "pause_1": 5,  # 5 seconds
-            "pause_2": 5,  # 5 seconds
-            "pause_3": 5   # 5 seconds
+            "pause_1": 2,  # 2 seconds
+            "pause_2": 2,  # 2 seconds
         }
 
-        self.init_x = 0.0
-        self.init_y = 0.0
+        self.init_x = None
+        self.init_y = None
         self.init_yaw = None
 
     def odom_callback(self, msg):
@@ -105,7 +99,11 @@ class RobotMovement(Node):
             self.get_logger().info(f"Distance ({self.mode}): {distance_traveled:.2f} m")
 
             if distance_traveled < self.move_distances[self.mode]:
-                msg.linear.x = self.move_speeds if "reverse" not in self.mode else -self.move_speeds
+                if "reverse" in self.mode:
+                    msg.linear.x = self.move_speeds  # FIXED: No negative sign
+                else:
+                    msg.linear.x = -self.move_speeds  # Move forward
+                self.get_logger().info(f"{self.mode}: Moving with speed {msg.linear.x:.2f}")
             else:
                 msg.linear.x = 0.0
                 self.init_x = None
@@ -148,8 +146,8 @@ class RobotMovement(Node):
 
     def switch_mode(self):
         mode_sequence = [
-            "move_1", "turn_1", "move_2", "turn_2", "move_3", "pause_1", "reverse_1", "turn_3", "move_4",
-            "turn_4", "move_5", "pause_2", "reverse_2", "turn_5", "move_6", "turn_6", "move_7", "pause_3", "reverse_3"
+            "move_1", "pause_1","reverse_1", "turn_1", "reverse_2", "turn_2",
+            "reverse_3", "pause_2", "turn_3", "turn_4", "turn_5", "move_2"
         ]
 
         current_index = mode_sequence.index(self.mode)
