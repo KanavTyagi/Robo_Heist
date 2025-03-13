@@ -41,12 +41,12 @@ class RobotMovement(Node):
         self.yaw_now = 0.0
 
         # --- Movement and Turn Parameters ---
-        self.move_speeds = 0.1   # FIXED: This is negative already (so no need to negate)
+        self.move_speeds = 0.1  # FIXED: This is negative already (so no need to negate)
         self.turn_speeds = 0.5
 
         # Movement distances
         self.move_distances = {
-            "move_1": 0.15,  # 15 cm forward
+            "move_1": 10,  # 16 cm forward
             "reverse_1": 0.10,  # 10 cm backward
             "reverse_2": 0.38,  # 38 cm backward
             "reverse_3": 0.42,  # 42 cm backward
@@ -64,7 +64,7 @@ class RobotMovement(Node):
         }
 
         self.pause_times = {
-            "pause_1": 2,  # 2 seconds
+            #"pause_1": 95,  # 2 seconds
             "pause_2": 2,  # 2 seconds
         }
 
@@ -146,7 +146,7 @@ class RobotMovement(Node):
 
     def switch_mode(self):
         mode_sequence = [
-            "move_1", "pause_1","reverse_1", "turn_1", "reverse_2", "turn_2",
+            "move_1","reverse_1", "turn_1", "reverse_2", "turn_2",
             "reverse_3", "pause_2", "turn_3", "turn_4", "turn_5", "move_2"
         ]
 

@@ -7,7 +7,7 @@ import requests
 import numpy as np
 from pyzbar.pyzbar import decode
 
-ESP32_STREAM_URL = "http://10.0.0.173/stream"  # use  with our  ESP32-CAM's IP USE /stream with http otherwise it won't work
+ESP32_STREAM_URL = "http://10.0.0.197/stream"  # use  with our  ESP32-CAM's IP USE /stream with http otherwise it won't work
 
 print("[INFO] Connecting to ESP32-CAM stream...") # Note for using this you may need to be connected to the same wifi as the ESP32
 # Which in our case is ECED 3901
