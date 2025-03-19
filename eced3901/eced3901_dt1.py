@@ -1,22 +1,14 @@
-
-
-
 #!/usr/bin/env python3
 
 import rclpy
 from rclpy.node import Node
 import math
 import time
-import serial
-
 
 from geometry_msgs.msg import Twist
 from nav_msgs.msg import Odometry
 from sensor_msgs.msg import LaserScan
 from rclpy.qos import QoSProfile, ReliabilityPolicy, HistoryPolicy
-
-obstacle_flag = 1
-check_twice = 2
 
 def degrees_to_radians(deg):
     return math.radians(deg)
@@ -61,7 +53,7 @@ class RobotMovement(Node):
         self.timer = self.create_timer(0.1, self.timer_callback)
 
         # ------------------- Mode Management -------------------
-        self.mode = "move_0"
+        self.mode = "move_1"
         self.initialized = False
 
         # ------------------- LiDAR Logic -------------------
@@ -81,8 +73,7 @@ class RobotMovement(Node):
 
         # Movement distances
         self.move_distances = {
-            "move_0": 0.00,
-            "move_1": 1.01,   # 100 cm forward
+            "move_1": 1.02,   # 100 cm forward
             "reverse_1": 0.10,  # 10 cm reverse
             "move_2": 0.05,   # 5 cm forward
             "move_3": 0.35,   # 35 cm forward
@@ -102,7 +93,7 @@ class RobotMovement(Node):
         self.turn_angles = {
             "turn_1": -80,   # Right
             "turn_2": 80,  # Left
-            "turn_3": 83,  # Left
+            "turn_3": 80,  # Left
             "turn_4": 80,   # Left
             "turn_5": -175,  # Around
             "turn_6": -80,    # Right
@@ -126,33 +117,6 @@ class RobotMovement(Node):
         self.init_yaw = None
 
 
-        # Open serial connection (Ensure port matches Arduino)
-        try:
-            self.ser = serial.Serial('/dev/ttyUSB4', 9600, timeout=1)  # Change if needed
-            self.get_logger().info("Connected to Arduino on /dev/ttyUSB4")
-        except serial.SerialException:
-            self.get_logger().error("Failed to connect to Arduino! Check the port.")
-            self.ser = None
-
-        # Timer to read data every 0.1 seconds
-        self.timer = self.create_timer(0.1, self.read_sensor_data)
-
-    def read_sensor_data(self):
-        """Read ultrasonic sensor data from Arduino and print it"""
-        if self.ser is None:
-            return
-
-        try:
-            line = self.ser.readline().decode('utf-8').strip()  # Read from serial
-            if line:
-                distance = float(line)  # Convert to float
-                self.get_logger().info(f"Ultrasonic Distance: {distance} cm")  # Print value
-        except ValueError:
-            self.get_logger().warn("Received invalid data from Arduino.")
-        except serial.SerialException:
-            self.get_logger().error("Serial connection error!")
-
-
     # ---------------------- LiDAR Callback ----------------------
     def lidar_callback(self, msg: LaserScan):
         """
@@ -168,14 +132,14 @@ class RobotMovement(Node):
             self.get_logger().warn("No valid LiDAR data => assuming obstacle. Waiting.")
             self.obstacle_detected = True
             return
-
+    # lider check distance
         min_dist = min(valid_ranges)
-        # if min_dist < 0.20:
-        #     self.obstacle_detected = True
-        #     self.get_logger().info(f"Obstacle at {min_dist:.2f} m => WAITING")
-        # else:
-        #     self.obstacle_detected = False
-        #     self.get_logger().info("LiDAR clear => Ready to move.")
+        if min_dist < 0.20:
+            self.obstacle_detected = True
+            self.get_logger().info(f"Obstacle at {min_dist:.2f} m => WAITING")
+        else:
+            self.obstacle_detected = False
+            self.get_logger().info("LiDAR clear => Ready to move.")
 
 
     # ---------------------- Odometry Callback ----------------------
@@ -203,53 +167,19 @@ class RobotMovement(Node):
         we hold still. Otherwise, proceed with the original logic.
         """
         msg = Twist()
-        global obstacle_flag
-        global check_twice
 
-        # # 1) LiDAR check BEFORE movement
-        # if not self.lidar_check_done:
-        #     if self.obstacle_detected:
-        #         # Still blocked => STOP
-        #         msg.linear.x = 0.0
-        #         msg.angular.z = 0.0
-        #         self.pub_vel.publish(msg)
-        #         return
-        #     else:
-        #         # Clear => No more LiDAR checks for the entire routine
-        #         self.lidar_check_done = True
-        #         self.get_logger().info("Obstacle check done => proceeding movement.")
-        # Read the latest ultrasonic data
-        
-        
-        # Read latest ultrasonic data
-        ultrasonic_data = self.get_ultrasonic_distance()
-        
-        # Ensure ultrasonic_data is a valid float
-        if not isinstance(ultrasonic_data, (int, float)):
-            self.get_logger().warn("Invalid ultrasonic data received, defaulting to large value.")
-            ultrasonic_data = float('inf')
-
-        # Convert to meters if needed
-        distance = ultrasonic_data / 100  # Assuming ultrasonic sensor gives cm values
-        
-        # Print ultrasonic reading for debugging
-        self.get_logger().info(f"Ultrasonic Data: {distance} m")
-
-        # Check if the robot should stop
-        if  (distance == float('inf') or distance <= 0.20) and obstacle_flag == 1:  # Obstacle detected within 20 cm
-            self.get_logger().info("Obstacle detected! Stopping movement.")
-            msg.linear.x = 0.0
-            msg.angular.z = 0.0
-            self.pub_vel.publish(msg)
-            obstacle_flag = 1  # Ensure flag remains set
-            check_twice = check_twice - 1
-            return  # Stop further movement
-
-        # If no obstacle is detected, clear the flag
-        if distance > 0.20 and obstacle_flag == 1 and check_twice <= 0:
-            self.get_logger().info("No obstacle detected, resuming movement.")
-            obstacle_flag = 0
-            return
+        # 1) LiDAR check BEFORE movement
+        if not self.lidar_check_done:
+            if self.obstacle_detected:
+                # Still blocked => STOP
+                msg.linear.x = 0.0
+                msg.angular.z = 0.0
+                self.pub_vel.publish(msg)
+                return
+            else:
+                # Clear => No more LiDAR checks for the entire routine
+                self.lidar_check_done = True
+                self.get_logger().info("Obstacle check done => proceeding movement.")
 
         # 2) Original code logic once movement begins
         if "move" in self.mode or "reverse" in self.mode:
@@ -314,16 +244,15 @@ class RobotMovement(Node):
     # ---------------------- Switch Mode Logic ----------------------
     def switch_mode(self):
         mode_sequence = [
-            "move_0","move_1", "turn_1", "reverse_1", "pause_1", "move_2", "turn_2", "move_3", "turn_3", "move_4", "turn_4",
-            "reverse_2", "pause_3", "move_6", "turn_6", "move_7", "pause_2", "turn_7", "move_8", "turn_8", "turn_5",
-            "move_9", "turn_9", "move_10", "turn_10", "move_11", "turn_11", "move_12"
+            "move_1", "turn_1", "reverse_1", "pause_1", "move_2", "turn_2", "move_3", "turn_3", "move_4", "turn_4",
+             "reverse_2","pause_3" ,"move_6", "turn_6", "move_7", "pause_2", "turn_7", "move_8", "turn_8","turn_5" , 
+             "move_9", "turn_9", "move_10", "turn_10", "move_11", "turn_11", "move_12"
         ]
 
         current_index = mode_sequence.index(self.mode)
         if current_index < len(mode_sequence) - 1:
             next_mode = mode_sequence[current_index + 1]
-
-            
+            self.get_logger().info(f"Transition => {self.mode} => {next_mode}")
             self.mode = next_mode
         else:
             self.get_logger().info("Final movement complete => stopping robot.")
@@ -333,42 +262,6 @@ class RobotMovement(Node):
             self.pub_vel.publish(stop_msg)
             time.sleep(1)
             rclpy.shutdown()
-
-    def get_ultrasonic_distance(self):
-        """Reads the latest distance from the ultrasonic sensor, ensuring a valid float output."""
-        if self.ser is None:
-            return float('inf')  # Default to a large value if no serial connection
-
-        try:
-            line = self.ser.readline().decode('utf-8').strip()
-            if line:
-                return float(line)  # Convert to float safely
-        except (ValueError, serial.SerialException):
-            self.get_logger().warn("Failed to read valid ultrasonic data.")
-        
-        return float('inf')  # Return a large value if reading fails
-
-    
-    # def switch_mode(self):
-    #     mode_sequence = [
-    #         "move_1", "turn_1", "reverse_1", "pause_1", "move_2", "turn_2", "move_3", "turn_3", "move_4", "turn_4",
-    #          "reverse_2","pause_3" ,"move_6", "turn_6", "move_7", "pause_2", "turn_7", "move_8", "turn_8","turn_5" , 
-    #          "move_9", "turn_9", "move_10", "turn_10", "move_11", "turn_11", "move_12"
-    #     ]
-
-    #     current_index = mode_sequence.index(self.mode)
-    #     if current_index < len(mode_sequence) - 1:
-    #         next_mode = mode_sequence[current_index + 1]
-    #         self.get_logger().info(f"Transition => {self.mode} => {next_mode}")
-    #         self.mode = next_mode
-    #     else:
-    #         self.get_logger().info("Final movement complete => stopping robot.")
-    #         stop_msg = Twist()
-    #         stop_msg.linear.x = 0.0
-    #         stop_msg.angular.z = 0.0
-    #         self.pub_vel.publish(stop_msg)
-    #         time.sleep(1)
-    #         rclpy.shutdown()
 
 def main(args=None):
     rclpy.init(args=args)
@@ -383,6 +276,7 @@ def main(args=None):
         node.pub_vel.publish(stop_msg)
         node.destroy_node()
         rclpy.shutdown()
+
 
 if __name__ == '__main__':
     main()
